@@ -1,0 +1,31 @@
+{
+  "version": "TEST_1",
+  "level": "junior_plus",
+  "focus": [
+    "python_backend",
+    "qa",
+    "basic_frontend"
+  ],
+  "preferences": {
+    "vibe_coding": true,
+    "avoid": [
+      "senior_5y_plus",
+      "enterprise_only"
+    ]
+  },
+  "weights": {
+    "python_backend": 50,
+    "qa": 10,
+    "basic_frontend": 5,
+    "junior": 15,
+    "junior_plus": 12,
+    "vibe_coding": 10,
+    "remote": 5,
+    "english_ok": 3,
+    "senior_only": -30,
+    "years_5_plus": -30,
+    "enterprise_heavy": -15,
+    "vague_stack": -10,
+    "suspicious_short_text": -10
+  }
+}

@@ -1,0 +1,389 @@
+import json
+import hashlib
+from datetime import datetime, timedelta
+from sqlalchemy import select, update, or_, and_
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.db.models import (
+    AnalysisCache,
+    JobAnalysis,
+    Profile,
+    Vacancy,
+    UserState,
+    VacancyEvent,
+    VacancyState,
+)
+
+VACANCY_ATTRS = {
+    "source",
+    "external_id",
+    "url",
+    "title",
+    "company",
+    "location",
+    "employment_type",
+    "published_at",
+    "fetched_at",
+    "text",
+    "content_hash",
+    "is_suspicious",
+    "suspicious_reasons",
+    "is_active",
+}
+
+
+ANALYZER_VERSION = "v2_personal"  # bump при изменении LLM промпта/normalize/postprocess
+
+
+def sha256_text(s: str) -> str:
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()
+
+
+def analysis_cache_key_raw(text: str, model: str) -> str:
+    """
+    Ключ RAW-кэша анализа: зависит только от текста, модели и версии анализатора.
+    Профили (DB и profile.json) НЕ входят в ключ и учитываются поверх RAW в personalize/postprocess.
+    """
+    text_h = sha256_text(text or "")
+    model_str = model or ""
+    raw = f"{text_h}|{model_str}|{ANALYZER_VERSION}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+async def get_or_create_profile(session: AsyncSession) -> Profile:
+    res = await session.execute(select(Profile).where(Profile.id == 1))
+    p = res.scalar_one_or_none()
+    if p:
+        return p
+    p = Profile(id=1)
+    session.add(p)
+    await session.commit()
+    await session.refresh(p)
+    return p
+
+
+async def update_profile(
+    session: AsyncSession, skills, level, work_format, keywords_default, focus_roles
+) -> Profile:
+    p = await get_or_create_profile(session)
+    p.skills = json.dumps(skills, ensure_ascii=False)
+    p.level = level
+    p.work_format = work_format
+    p.keywords_default = json.dumps(keywords_default, ensure_ascii=False)
+    p.focus_roles = json.dumps(focus_roles, ensure_ascii=False)
+    await session.commit()
+    await session.refresh(p)
+    return p
+
+
+async def upsert_vacancy(session: AsyncSession, data: dict) -> Vacancy:
+    # data must contain: source, url, title; optional external_id, text, published_at, etc.
+    text = data.get("text")
+    content_hash = sha256_text(text) if text else None
+    data["content_hash"] = content_hash
+
+    # try by url first
+    res = await session.execute(select(Vacancy).where(Vacancy.url == data["url"]))
+    v = res.scalar_one_or_none()
+    if v is None and data.get("external_id"):
+        res = await session.execute(
+            select(Vacancy).where(
+                Vacancy.source == data["source"],
+                Vacancy.external_id == data["external_id"],
+            )
+        )
+        v = res.scalar_one_or_none()
+
+    if v is None:
+        payload = {k: data[k] for k in data if k in VACANCY_ATTRS}
+        v = Vacancy(**payload)
+        session.add(v)
+        await session.flush()
+
+        session.add(UserState(vacancy_id=v.id))
+        session.add(VacancyEvent(vacancy_id=v.id, type="new", diff_summary=None))
+        await session.commit()
+        await session.refresh(v)
+        return v
+
+    prev_hash = v.content_hash
+    for k in VACANCY_ATTRS:
+        if k in data:
+            setattr(v, k, data[k])
+
+    await session.flush()
+
+    st = (
+        await session.execute(select(UserState).where(UserState.vacancy_id == v.id))
+    ).scalar_one()
+    if st.tracked and prev_hash and content_hash and prev_hash != content_hash:
+        session.add(
+            VacancyEvent(
+                vacancy_id=v.id, type="changed", diff_summary="content_hash changed"
+            )
+        )
+
+    await session.commit()
+    await session.refresh(v)
+    return v
+
+
+async def search_vacancies_local(
+    session: AsyncSession, keywords: list[str], freshness_days: int
+) -> list[Vacancy]:
+    since = datetime.utcnow() - timedelta(days=max(1, min(freshness_days, 30)))
+    # manual вакансии всегда показываем; остальные — по freshness; только is_active
+    q = select(Vacancy).where(
+        Vacancy.is_active == True,  # noqa: E712
+        or_(
+            Vacancy.source == "manual",
+            Vacancy.fetched_at >= since,
+        ),
+    )
+    # поиск по title и description (text) — LIKE
+    for kw in keywords:
+        kw = kw.strip()
+        if not kw:
+            continue
+        like = f"%{kw}%"
+        q = q.where(or_(Vacancy.title.like(like), Vacancy.text.like(like)))
+    q = q.order_by(Vacancy.fetched_at.desc()).limit(100)
+    res = await session.execute(q)
+    return list(res.scalars().all())
+
+
+async def set_tracked(session: AsyncSession, vacancy_id: int, tracked: bool) -> None:
+    await session.execute(
+        update(UserState)
+        .where(UserState.vacancy_id == vacancy_id)
+        .values(tracked=tracked, updated_at=datetime.utcnow())
+    )
+    await session.commit()
+
+
+async def get_vacancy_by_id(session: AsyncSession, vacancy_id: int) -> Vacancy | None:
+    res = await session.execute(select(Vacancy).where(Vacancy.id == vacancy_id))
+    return res.scalar_one_or_none()
+
+
+async def save_analysis(
+    session: AsyncSession,
+    job_id: int,
+    score: int,
+    reason: str,
+    red_flags: str,
+) -> JobAnalysis:
+    """Save or replace analysis for vacancy job_id. red_flags = JSON string."""
+    res = await session.execute(select(JobAnalysis).where(JobAnalysis.job_id == job_id))
+    row = res.scalar_one_or_none()
+    if row:
+        row.score = score
+        row.reason = reason
+        row.red_flags = red_flags
+        row.analyzed_at = datetime.utcnow()
+        await session.commit()
+        await session.refresh(row)
+        return row
+    row = JobAnalysis(job_id=job_id, score=score, reason=reason, red_flags=red_flags)
+    session.add(row)
+    await session.commit()
+    await session.refresh(row)
+    return row
+
+
+async def get_analysis_by_job_id(
+    session: AsyncSession, job_id: int
+) -> JobAnalysis | None:
+    res = await session.execute(select(JobAnalysis).where(JobAnalysis.job_id == job_id))
+    return res.scalar_one_or_none()
+
+
+async def get_analysis_cache(session: AsyncSession, text_hash: str) -> dict | None:
+    """
+    Возвращает RAW-анализ из кэша в виде {score, reason, red_flags} или None.
+    Персонализация и постпроцессинг применяются поверх этого результата в роутере.
+    """
+    res = await session.execute(
+        select(AnalysisCache).where(AnalysisCache.text_hash == text_hash)
+    )
+    row = res.scalar_one_or_none()
+    if not row:
+        return None
+    red_flags = []
+    if getattr(row, "red_flags", None):
+        try:
+            red_flags = (
+                json.loads(row.red_flags)
+                if isinstance(row.red_flags, str)
+                else list(row.red_flags)
+            )
+        except (TypeError, ValueError):
+            pass
+    return {
+        "score": int(row.score),
+        "reason": (row.reason or "").strip() or "",
+        "red_flags": red_flags,
+    }
+
+
+async def save_analysis_cache(
+    session: AsyncSession,
+    text_hash: str,
+    text_len: int,
+    model: str,
+    score: int,
+    reason: str,
+    red_flags: str,
+) -> AnalysisCache:
+    res = await session.execute(
+        select(AnalysisCache).where(AnalysisCache.text_hash == text_hash)
+    )
+    row = res.scalar_one_or_none()
+    if row:
+        row.text_len = text_len
+        row.model = model
+        row.score = score
+        row.reason = reason
+        row.red_flags = red_flags
+        row.updated_at = datetime.utcnow()
+        await session.commit()
+        await session.refresh(row)
+        return row
+    row = AnalysisCache(
+        text_hash=text_hash,
+        text_len=text_len,
+        model=model,
+        score=score,
+        reason=reason,
+        red_flags=red_flags,
+    )
+    session.add(row)
+    await session.commit()
+    await session.refresh(row)
+    return row
+
+
+async def get_updates_for_tracked(
+    session: AsyncSession, since_iso: str | None
+) -> list[VacancyEvent]:
+    q = (
+        select(VacancyEvent)
+        .join(Vacancy)
+        .join(UserState)
+        .where(UserState.tracked == True)
+    )  # noqa: E712
+    if since_iso:
+        since = datetime.fromisoformat(since_iso.replace("Z", "+00:00"))
+        q = q.where(VacancyEvent.created_at >= since)
+    q = q.order_by(VacancyEvent.created_at.desc()).limit(200)
+    res = await session.execute(q)
+    return list(res.scalars().all())
+
+
+def _state_row_to_dict(row, score: int | None = None) -> dict:
+    return {
+        "text_hash": row.text_hash,
+        "viewed_at": row.viewed_at.isoformat() if row.viewed_at else None,
+        "favorite": bool(row.favorite),
+        "note": row.note,
+        "score": score,
+    }
+
+
+async def get_vacancy_state(session: AsyncSession, text_hash: str) -> dict | None:
+    res = await session.execute(
+        select(VacancyState).where(VacancyState.text_hash == text_hash)
+    )
+    row = res.scalar_one_or_none()
+    if not row:
+        return None
+    # подтянем score из AnalysisCache, если есть
+    res_score = await session.execute(
+        select(AnalysisCache.score).where(AnalysisCache.text_hash == text_hash)
+    )
+    score_row = res_score.scalar_one_or_none()
+    return _state_row_to_dict(row, score_row)
+
+
+async def upsert_vacancy_state(
+    session: AsyncSession,
+    *,
+    text_hash: str,
+    viewed: bool | None = None,
+    favorite: bool | None = None,
+    note: str | None = None,
+) -> dict:
+    res = await session.execute(
+        select(VacancyState).where(VacancyState.text_hash == text_hash)
+    )
+    row = res.scalar_one_or_none()
+
+    now = datetime.utcnow()
+    if row is None:
+        row = VacancyState(
+            text_hash=text_hash,
+            viewed_at=now if viewed else None,
+            favorite=bool(favorite) if favorite is not None else False,
+            note=note if note is not None else None,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(row)
+    else:
+        updated = False
+        if viewed is True:
+            row.viewed_at = now
+            updated = True
+        elif viewed is False:
+            row.viewed_at = None
+            updated = True
+        if favorite is not None:
+            row.favorite = bool(favorite)
+            updated = True
+        if note is not None:
+            row.note = note
+            updated = True
+        if updated:
+            row.updated_at = now
+
+    await session.commit()
+    await session.refresh(row)
+
+    # score для удобства клиента
+    res_score = await session.execute(
+        select(AnalysisCache.score).where(AnalysisCache.text_hash == text_hash)
+    )
+    score_row = res_score.scalar_one_or_none()
+    return _state_row_to_dict(row, score_row)
+
+
+async def list_vacancy_states(
+    session: AsyncSession,
+    *,
+    favorite: bool | None = None,
+    viewed: bool | None = None,
+    min_score: int | None = None,
+) -> list[dict]:
+    vs = VacancyState
+    ac = AnalysisCache
+
+    # LEFT JOIN, чтобы иметь возможность отдавать score
+    q = select(vs, ac.score).select_from(vs).outerjoin(ac, vs.text_hash == ac.text_hash)
+
+    conditions = []
+    if favorite is not None:
+        conditions.append(vs.favorite == favorite)
+    if viewed is True:
+        conditions.append(vs.viewed_at.is_not(None))
+    elif viewed is False:
+        conditions.append(vs.viewed_at.is_(None))
+    if min_score is not None:
+        conditions.append(ac.score >= int(min_score))
+
+    if conditions:
+        q = q.where(and_(*conditions))
+
+    res = await session.execute(q)
+    out: list[dict] = []
+    for row_state, score in res.all():
+        out.append(_state_row_to_dict(row_state, score))
+    return out

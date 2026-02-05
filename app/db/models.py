@@ -1,0 +1,147 @@
+from sqlalchemy import (
+    String,
+    Integer,
+    DateTime,
+    Boolean,
+    Text,
+    ForeignKey,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from datetime import datetime
+from app.db.base import Base
+
+
+def now_utc() -> datetime:
+    return datetime.utcnow()
+
+
+class Vacancy(Base):
+    __tablename__ = "vacancy"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source: Mapped[str] = mapped_column(String(50), index=True)
+    external_id: Mapped[str | None] = mapped_column(
+        String(100), nullable=True, index=True
+    )
+    url: Mapped[str] = mapped_column(String(500), unique=True)
+    title: Mapped[str] = mapped_column(String(300))
+    company: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    location: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    employment_type: Mapped[str] = mapped_column(
+        String(30), default="unknown"
+    )  # remote/hybrid/office/unknown
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, index=True)
+
+    text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, index=True
+    )
+
+    is_suspicious: Mapped[bool] = mapped_column(Boolean, default=False)
+    suspicious_reasons: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )  # JSON string or text
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    events: Mapped[list["VacancyEvent"]] = relationship(
+        back_populates="vacancy", cascade="all, delete-orphan"
+    )
+    state: Mapped["UserState"] = relationship(
+        back_populates="vacancy", cascade="all, delete-orphan", uselist=False
+    )
+    analysis: Mapped["JobAnalysis"] = relationship(
+        back_populates="vacancy", cascade="all, delete-orphan", uselist=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("source", "external_id", name="uq_vacancy_source_external_id"),
+    )
+
+
+class VacancyEvent(Base):
+    __tablename__ = "vacancy_event"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    vacancy_id: Mapped[int] = mapped_column(ForeignKey("vacancy.id"), index=True)
+    type: Mapped[str] = mapped_column(String(20))  # new/changed/closed
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, index=True)
+    diff_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    vacancy: Mapped["Vacancy"] = relationship(back_populates="events")
+
+
+class Profile(Base):
+    __tablename__ = "profile"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)  # будем держать id=1
+    skills: Mapped[str] = mapped_column(Text, default="[]")  # JSON string
+    level: Mapped[str] = mapped_column(
+        String(20), default="junior"
+    )  # junior/junior_plus
+    work_format: Mapped[str] = mapped_column(
+        String(20), default="any"
+    )  # remote/office/hybrid/any
+    keywords_default: Mapped[str] = mapped_column(Text, default="[]")  # JSON string
+    focus_roles: Mapped[str] = mapped_column(Text, default="[]")  # JSON string
+
+
+class UserState(Base):
+    __tablename__ = "user_state"
+    vacancy_id: Mapped[int] = mapped_column(ForeignKey("vacancy.id"), primary_key=True)
+    viewed: Mapped[bool] = mapped_column(Boolean, default=False)
+    favorite: Mapped[bool] = mapped_column(Boolean, default=False)
+    tracked: Mapped[bool] = mapped_column(
+        Boolean, default=False
+    )  # важно: отслеживание только отмеченных
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, index=True)
+
+    vacancy: Mapped["Vacancy"] = relationship(back_populates="state")
+
+
+class JobAnalysis(Base):
+    __tablename__ = "job_analysis"
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("vacancy.id"), primary_key=True, unique=True
+    )
+    score: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(Text)
+    red_flags: Mapped[str] = mapped_column(Text)  # JSON array of RedFlag-like dicts
+    analyzed_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, index=True)
+
+    vacancy: Mapped["Vacancy"] = relationship(back_populates="analysis")
+
+
+class AnalysisCache(Base):
+    """Cache-first анализ по hash текста (text_hash + model)."""
+
+    __tablename__ = "analysis_cache"
+    text_hash: Mapped[str] = mapped_column(String(64), primary_key=True, unique=True)
+    text_len: Mapped[int] = mapped_column(Integer, default=0)
+    model: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    score: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(Text)
+    red_flags: Mapped[str] = mapped_column(Text)  # JSON
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, index=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=now_utc, onupdate=now_utc, index=True
+    )
+
+
+class VacancyState(Base):
+    """
+    Состояние вакансии по text_hash: viewed_at/favorite/note.
+    Не влияет на RAW-кэш анализа.
+    """
+
+    __tablename__ = "vacancy_state"
+
+    text_hash: Mapped[str] = mapped_column(
+        String(64), primary_key=True, unique=True, index=True
+    )
+    viewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    favorite: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, index=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=now_utc, onupdate=now_utc, index=True
+    )

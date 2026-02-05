@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ru">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AI Job Finder</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+
+<body>
+  <header class="top">
+    <div class="brand">AI Job Finder</div>
+    <nav class="tabs">
+      <button class="tab tab-btn active" data-tab="tab-search">Search</button>
+      <button class="tab tab-btn" data-tab="tab-details">Details</button>
+      <button class="tab tab-btn" data-tab="tab-analyze">Analyze</button>
+      <button class="tab tab-btn" data-tab="tab-track">Updates</button>
+      <button class="tab tab-btn" data-tab="tab-profile">Profile</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- SEARCH TAB -->
+    <section id="tab-search" class="panel tab-section active">
+      <h2>Search</h2>
+      <div class="row form-row">
+        <input id="keywordsInput" type="text" class="input" placeholder="fastapi, junior, qa" />
+        <input id="freshnessDaysInput" type="number" min="0" class="input" placeholder="freshness days" value="3" />
+        <button type="button" id="searchBtn" class="btn" data-label="Search">Search</button>
+      </div>
+      <div class="row form-row analyze-first-row">
+        <label for="analyzeFirstN">Analyze first</label>
+        <input id="analyzeFirstN" type="number" min="1" max="100" class="input input-narrow" value="20" />
+        <button type="button" id="analyzeFirstNBtn" class="btn secondary" data-label="Run">Run</button>
+      </div>
+      <div id="searchError" class="error-block" style="display:none;"></div>
+      <div class="table-wrap">
+        <table class="results-table">
+          <thead>
+            <tr>
+              <th>Title</th>
+              <th>Source</th>
+              <th>URL</th>
+              <th>Snippet</th>
+              <th>Created</th>
+              <th>Active</th>
+              <th>Tracked</th>
+              <th>Score</th>
+              <th>Flags</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="resultsTbody"></tbody>
+        </table>
+      </div>
+      <div id="noResults" class="muted" style="display:none;">No results</div>
+    </section>
+
+    <!-- DETAILS TAB -->
+    <section id="tab-details" class="panel tab-section hidden">
+      <h2>Details</h2>
+      <div id="detailEmpty" class="muted">Select a vacancy from Search</div>
+      <div id="detailContent" class="detail-content hidden"></div>
+      <div id="detailError" class="error-block" style="display:none;"></div>
+    </section>
+
+    <!-- ANALYZE -->
+    <section id="tab-analyze" class="panel tab-section hidden">
+      <h2>Analyze</h2>
+      <div class="analyze-grid">
+        <div class="analyze-left">
+          <label for="analyzeInput"><strong>Vacancy text</strong></label>
+          <textarea id="analyzeInput" rows="14" placeholder="Paste vacancy text here..."></textarea>
+          <div class="analyze-actions">
+            <button type="button" id="analyzeBtn" class="btn">Analyze</button>
+            <button type="button" id="analyzeClearBtn" class="btn btn-ghost secondary">Clear</button>
+            <button type="button" id="analyzeBackBtn" class="btn secondary">Back to Details</button>
+          </div>
+          <div id="analyzeHint" class="muted">
+            Tip: You can copy "Score reason + Red flags" from Details, or paste full vacancy text.
+          </div>
+        </div>
+        <div class="analyze-right">
+          <div id="analyzeEmpty" class="muted">No analysis yet</div>
+          <div id="analyzeResult" class="hidden"></div>
+          <div id="analyzeError" class="error-block hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- UPDATES TAB -->
+    <section id="tab-track" class="panel tab-section hidden">
+      <h2>Updates</h2>
+      <div class="row form-row">
+        <input id="sinceInput" type="text" class="input" placeholder="since (optional, ISO datetime)" />
+        <button type="button" id="refreshUpdatesBtn" class="btn" data-label="Refresh">Refresh</button>
+      </div>
+      <div id="trackError" class="error-block" style="display:none;"></div>
+      <div id="updatesList" class="updates-list"></div>
+    </section>
+
+    <!-- PROFILE -->
+    <section id="tab-profile" class="panel tab-section hidden">
+      <h2>Profile</h2>
+      <div class="grid">
+        <label>Skills (через запятую)
+          <input id="skills" class="input" placeholder="python, fastapi, sql, qa..." />
+        </label>
+        <label>Level
+          <select id="level" class="input">
+            <option value="junior">junior</option>
+            <option value="junior_plus">junior_plus</option>
+          </select>
+        </label>
+        <label>Work format
+          <select id="format" class="input">
+            <option value="any">any</option>
+            <option value="remote">remote</option>
+            <option value="hybrid">hybrid</option>
+            <option value="office">office</option>
+          </select>
+        </label>
+        <label>Default keywords (через запятую)
+          <input id="defkw" class="input" placeholder="fastapi, backend, qa..." />
+        </label>
+      </div>
+      <div class="row">
+        <button type="button" id="btnLoadProfile" class="btn btn-ghost">Load</button>
+        <button type="button" id="btnSaveProfile" class="btn">Save</button>
+      </div>
+      <div id="profileError" class="error-block" style="display:none;"></div>
+      <div id="profInfo" class="muted"></div>
+    </section>
+  </main>
+
+  <script src="app.js?v=1"></script>
+</body>
+
+</html>

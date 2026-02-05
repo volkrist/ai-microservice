@@ -1,0 +1,178 @@
+from __future__ import annotations
+
+from typing import Dict, List, Tuple, Any
+import logging
+
+from app.domain.red_flags import CAP_SCORE_80_VALUES, RedFlagCode
+
+# Семантика score для UI и фильтров:
+# 90–100 — идеально, можно откликаться сразу
+# 70–89  — стоит рассмотреть
+# 50–69  — сомнительно
+# <50    — шум
+
+CAP_IF_FLAG = 80
+CAP_IF_2PLUS_FLAGS = 70
+CAP_IF_95_AND_FLAGS = 85
+
+logger = logging.getLogger(__name__)
+
+# Штрафы по whitelist code (только известные коды)
+PENALTY_POINTS: Dict[str, int] = {
+    "insufficient_job_details": 15,
+    "suspicious_short_text": 12,
+    "no_salary": 15,
+    "no_tech_stack": 10,
+    "junior_but_senior_requirements": 12,
+    "enterprise_heavy_process": 8,
+    "remote_self_management_risk": 6,
+    "limited_experience": 6,
+    "basic_skills_only": 4,
+}
+
+
+def _apply_score_caps(score: int, red_flags: List[dict]) -> int:
+    """
+    Пост-процессинг score:
+    - caps по whitelist CAP_SCORE_80_VALUES;
+    - сумма штрафов по PENALTY_POINTS;
+    - итоговый score в диапазоне [0, 100].
+    """
+    s = score
+    flags = red_flags or []
+
+    # caps (только whitelist)
+    if any(
+        (f.get("code") or "") in CAP_SCORE_80_VALUES
+        for f in flags
+        if isinstance(f, dict)
+    ):
+        s = min(s, CAP_IF_FLAG)
+    if len(flags) >= 2:
+        s = min(s, CAP_IF_2PLUS_FLAGS)
+    if s >= 95 and flags:
+        s = CAP_IF_95_AND_FLAGS
+
+    # штрафы (после caps, только whitelist из PENALTY_POINTS)
+    penalty = 0
+    seen = set()
+    for f in flags:
+        if not isinstance(f, dict):
+            continue
+        code = (f.get("code") or "").strip()
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        penalty += PENALTY_POINTS.get(code, 0)
+
+    s = s - penalty
+    return s
+
+
+def _apply_profile_fit(score: int, text: str, profile: Dict[str, Any] | None) -> int:
+    if not profile:
+        return score
+
+    t = (text or "").lower()
+    focus = set(profile.get("focus_roles") or [])
+    level = (profile.get("level") or "").lower()
+
+    delta = 0
+
+    # 1) Наказание за senior/lead при junior
+    if level.startswith("junior") and any(
+        k in t for k in ["senior", "lead", "principal", "staff"]
+    ):
+        delta -= 25
+
+    # 2) Плюс за Python backend
+    if "python_backend" in focus:
+        if any(k in t for k in ["python", "fastapi", "django", "flask", "sqlalchemy"]):
+            delta += 10
+
+    # 3) Плюс за QA
+    if "qa" in focus:
+        if any(
+            k in t
+            for k in [
+                "qa",
+                "testing",
+                "pytest",
+                "selenium",
+                "playwright",
+                "test cases",
+            ]
+        ):
+            delta += 5
+
+    # 4) Плюс за vibe-coding
+    if "vibe_coding" in focus:
+        if any(
+            k in t
+            for k in [
+                "mvp",
+                "prototype",
+                "quick iterations",
+                "ai-assisted",
+                "cursor",
+                "vibe coding",
+            ]
+        ):
+            delta += 7
+
+    # 5) Минус за явно “чужой” стек (минимально)
+    if any(k in t for k in ["java developer", ".net", "c#", "golang senior"]):
+        delta -= 15
+
+    return score + delta
+
+
+def postprocess_analysis(
+    text: str, score: int, red_flags: List[dict], profile: dict | None = None
+) -> Tuple[int, List[dict]]:
+    """
+    Бизнес-постпроцессинг результата анализа вакансии.
+
+    Контракт (инварианты):
+    - suspicious_short_text удаляется, если len(text.strip()) >= 150;
+    - итоговый score всегда считается ПОСЛЕ этой пост-обработки;
+    - cache не влияет на бизнес-логику: и кэшированный, и свежий результат
+      проходят через одну и ту же функцию postprocess_analysis().
+    """
+    flags = [f for f in (red_flags or []) if isinstance(f, dict)]
+    codes_before = [f.get("code") for f in flags if isinstance(f, dict)]
+
+    # правило длины для suspicious_short_text
+    text_len = len((text or "").strip())
+    if text_len >= 150:
+        flags = [
+            f for f in flags if f.get("code") != RedFlagCode.SUSPICIOUS_SHORT_TEXT.value
+        ]
+    codes_after_filter = [f.get("code") for f in flags if isinstance(f, dict)]
+
+    # 1) профильное смещение
+    base_score = int(score)
+    s_after_profile = _apply_profile_fit(base_score, text, profile)
+    # 2) caps и штрафы по red_flags
+    s_after_caps = _apply_score_caps(s_after_profile, flags)
+    # 3) финальный clamp
+    final_score = max(0, min(100, s_after_caps))
+
+    removed_flags = sorted(set(codes_before) - set(codes_after_filter))
+
+    # минимальное логирование пайплайна постпроцессинга
+    try:
+        logger.info(
+            "postprocess_analysis: raw_score=%s -> after_profile=%s -> final_score=%s, "
+            "delta_profile=%+d, delta_caps=%+d, removed_flags=%s",
+            base_score,
+            s_after_profile,
+            final_score,
+            s_after_profile - base_score,
+            s_after_caps - s_after_profile,
+            removed_flags,
+        )
+    except Exception:
+        pass
+
+    return final_score, flags
