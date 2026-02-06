@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import Dict, List, Tuple, Any
 import logging
 
+from app.core.features import extract_features
+from app.core.personalization import apply_personalization
 from app.domain.red_flags import CAP_SCORE_80_VALUES, RedFlagCode
 
 # Семантика score для UI и фильтров:
@@ -157,6 +159,23 @@ def postprocess_analysis(
     s_after_caps = _apply_score_caps(s_after_profile, flags)
     # 3) финальный clamp
     final_score = max(0, min(100, s_after_caps))
+
+    # --- personalization (must be after all base postprocess; works for cache-hit/miss) ---
+    # собираем базовый result и применяем profile-based scoring
+    base_result = {"score": final_score, "reason": "", "red_flags": flags}
+    try:
+        safe_profile = profile or {}
+    except NameError:
+        safe_profile = {}
+
+    try:
+        features = extract_features(text)
+        personalized = apply_personalization(base_result, safe_profile, features)
+        final_score = int(personalized.get("score", final_score))
+        flags = list(personalized.get("red_flags", flags) or [])
+    except Exception:
+        # не ломаем основной анализ из-за ошибок персонализации
+        pass
 
     removed_flags = sorted(set(codes_before) - set(codes_after_filter))
 
