@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Dict, List, Tuple, Any
+from typing import Any, Dict, List
 import logging
 
 from app.core.features import extract_features
@@ -130,68 +130,82 @@ def _apply_profile_fit(score: int, text: str, profile: Dict[str, Any] | None) ->
 
 
 def postprocess_analysis(
-    text: str, score: int, red_flags: List[dict], profile: dict | None = None
-) -> Tuple[int, List[dict]]:
+    result: dict | None, text: str, profile: dict | None = None
+) -> dict:
     """
     Бизнес-постпроцессинг результата анализа вакансии.
 
-    Контракт (инварианты):
-    - suspicious_short_text удаляется, если len(text.strip()) >= 150;
-    - итоговый score всегда считается ПОСЛЕ этой пост-обработки;
-    - cache не влияет на бизнес-логику: и кэшированный, и свежий результат
-      проходят через одну и ту же функцию postprocess_analysis().
+    Правильный порядок:
+    1) короткий текст (fallback) → return;
+    2) базовый анализ (LLM / cache);
+    3) базовые red_flags;
+    4) extract_features;
+    5) apply_personalization;
+    6) return result.
     """
-    flags = [f for f in (red_flags or []) if isinstance(f, dict)]
+    # 1) короткий текст: дешёвый, предсказуемый fallback ДО любого LLM/кэша/персонализации
+    t = (text or "").strip()
+    if len(t) < 30:
+        return {
+            "score": 0,
+            "reason": "Text too short for analysis",
+            "red_flags": [
+                {
+                    "label": "Suspicious short text",
+                    "code": "suspicious_short_text",
+                    "evidence": None,
+                }
+            ],
+        }
+    if result is None:
+        result = {"score": 0, "reason": "", "red_flags": []}
+    score = int(result.get("score", 0))
+    red_flags = result.get("red_flags") or []
+
+    flags = [f for f in red_flags if isinstance(f, dict)]
     codes_before = [f.get("code") for f in flags if isinstance(f, dict)]
 
-    # правило длины для suspicious_short_text
-    text_len = len((text or "").strip())
-    if text_len >= 150:
-        flags = [
-            f for f in flags if f.get("code") != RedFlagCode.SUSPICIOUS_SHORT_TEXT.value
-        ]
-    codes_after_filter = [f.get("code") for f in flags if isinstance(f, dict)]
-
     # 1) профильное смещение
-    base_score = int(score)
-    s_after_profile = _apply_profile_fit(base_score, text, profile)
+    s_after_profile = _apply_profile_fit(score, text, profile)
     # 2) caps и штрафы по red_flags
     s_after_caps = _apply_score_caps(s_after_profile, flags)
     # 3) финальный clamp
     final_score = max(0, min(100, s_after_caps))
 
-    # --- personalization (must be after all base postprocess; works for cache-hit/miss) ---
-    # собираем базовый result и применяем profile-based scoring
-    base_result = {"score": final_score, "reason": "", "red_flags": flags}
-    try:
-        safe_profile = profile or {}
-    except NameError:
-        safe_profile = {}
+    result = {
+        "score": final_score,
+        "reason": (result.get("reason") or "").strip() or "",
+        "red_flags": flags,
+    }
 
-    try:
-        features = extract_features(text)
-        personalized = apply_personalization(base_result, safe_profile, features)
-        final_score = int(personalized.get("score", final_score))
-        flags = list(personalized.get("red_flags", flags) or [])
-    except Exception:
-        # не ломаем основной анализ из-за ошибок персонализации
-        pass
-
-    removed_flags = sorted(set(codes_before) - set(codes_after_filter))
-
-    # минимальное логирование пайплайна постпроцессинга
+    removed_flags = sorted(set(codes_before) - {f.get("code") for f in flags if isinstance(f, dict)})
     try:
         logger.info(
             "postprocess_analysis: raw_score=%s -> after_profile=%s -> final_score=%s, "
             "delta_profile=%+d, delta_caps=%+d, removed_flags=%s",
-            base_score,
+            score,
             s_after_profile,
             final_score,
-            s_after_profile - base_score,
+            s_after_profile - score,
             s_after_caps - s_after_profile,
             removed_flags,
         )
     except Exception:
         pass
 
-    return final_score, flags
+    # --- personalization ---
+    profile = profile or {}
+    features = extract_features(text)
+    result = apply_personalization(result, profile, features)
+
+    # hard cleanup: suspicious_short_text must exist ONLY for truly short inputs
+    if len((text or "").strip()) >= 30:
+        rfs = result.get("red_flags") or []
+        result["red_flags"] = [
+            rf
+            for rf in rfs
+            if not (isinstance(rf, dict) and rf.get("code") == "suspicious_short_text")
+            and rf != "suspicious_short_text"
+        ]
+
+    return result
