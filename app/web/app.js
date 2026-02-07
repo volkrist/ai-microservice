@@ -637,13 +637,43 @@ function analyzeReset() {
   if (emptyEl) emptyEl.classList.remove("hidden");
   if (resultEl) {
     resultEl.classList.add("hidden");
-    resultEl.innerHTML = "";
+    const scoreEl = $("analyzeScore");
+    const persEl = $("analyzePersonalization");
+    const flagsEl = $("analyzeRedFlags");
+    if (scoreEl) scoreEl.innerHTML = "";
+    if (persEl) persEl.innerHTML = "";
+    if (flagsEl) flagsEl.innerHTML = "";
   }
+}
+
+/** Парсит из reason строку personalization: role+15, skills+6, senior0 → массив { label, value }. */
+function parsePersonalization(reason) {
+  if (!reason || typeof reason !== "string") return null;
+  const idx = reason.indexOf("personalization:");
+  if (idx === -1) return null;
+  const raw = reason.slice(idx + "personalization:".length).trim();
+  if (!raw) return null;
+  const labels = { role: "Role", skills: "Skills", senior: "Seniority" };
+  const items = [];
+  raw.split(",").forEach((part) => {
+    part = part.trim();
+    const m = part.match(/^(\w+)\s*([+-]?\d+)$/);
+    if (m) {
+      const key = m[1].toLowerCase();
+      const label = labels[key] || key[0].toUpperCase() + key.slice(1);
+      items.push({ label, value: m[2] });
+    }
+  });
+  return items.length ? items : null;
 }
 
 function renderAnalyzeResult(r) {
   const emptyEl = $("analyzeEmpty");
   const resultEl = $("analyzeResult");
+  const scoreEl = $("analyzeScore");
+  const persEl = $("analyzePersonalization");
+  const flagsEl = $("analyzeRedFlags");
+
   if (!r) {
     if (emptyEl) emptyEl.classList.remove("hidden");
     if (resultEl) resultEl.classList.add("hidden");
@@ -654,39 +684,46 @@ function renderAnalyzeResult(r) {
   if (resultEl) resultEl.classList.remove("hidden");
 
   const flags = Array.isArray(r.red_flags) ? r.red_flags : [];
-  const flagsHtml = flags.length
-    ? `<ul class="analyze-bullets">
-        ${flags.map(f => {
-      const label = (f && f.label) || (typeof f === "string" ? f : "");
-      const code = (f && f.code) || "";
-      const ev = (f && f.evidence) || "";
-      return `<li><div><strong>${escapeHtml(label)}</strong>${code ? ` <span class="muted">(${escapeHtml(code)})</span>` : ""}</div>${ev ? `<div class="muted">${escapeHtml(ev)}</div>` : ""}</li>`;
-    }).join("")}
-      </ul>`
-    : `<div class="muted">No red flags</div>`;
-
+  const hasShortText = flags.some(
+    (f) => (f && (f.code || f.label || "")) === "suspicious_short_text"
+  );
   const scoreNum = Number(r.score);
-  const cls = scoreNum >= 70 ? "score-high" : (scoreNum >= 40 ? "score-mid" : "score-low");
+  const scoreLabel =
+    scoreNum >= 70 ? "подходит" : scoreNum >= 40 ? "сомнительно" : "плохо";
+  const cls =
+    scoreNum >= 70 ? "score-high" : scoreNum >= 40 ? "score-mid" : "score-low";
 
-  if (resultEl) {
-    resultEl.innerHTML = `
-      <div class="analyze-card">
-        <div><strong>Score:</strong> <span class="score-badge ${cls}">${escapeHtml(String(r.score ?? ""))}</span></div>
-        <div class="analyze-section">
-          <div><strong>Reason</strong></div>
-          <pre class="detail-reason">${escapeHtml(r.reason || "")}</pre>
-        </div>
-        <div class="analyze-section">
-          <div class="detail-field">
-            <strong>Red flags (<span id="analyzeFlagsCount">0</span>)</strong>
-          </div>
-          ${flagsHtml}
-        </div>
-      </div>
-    `;
-    const flagsCountEl = $("analyzeFlagsCount");
-    if (flagsCountEl) flagsCountEl.textContent = String(flags.length);
-    resultEl.classList.remove("hidden");
+  // Score
+  if (scoreEl) {
+    scoreEl.innerHTML = hasShortText
+      ? '<div class="analyze-short-hint">Вставь полный текст вакансии (описание + требования)</div>'
+      : "";
+    scoreEl.innerHTML += `<div class="analyze-score-block"><span class="analyze-score-value ${cls}">${escapeHtml(String(r.score ?? ""))}</span> <span class="analyze-score-label">${escapeHtml(scoreLabel)}</span></div>`;
+  }
+
+  // Personalization (только если есть блок в reason)
+  const persItems = parsePersonalization(r.reason || "");
+  if (persEl) {
+    if (persItems && persItems.length) {
+      persEl.innerHTML = `<div class="analyze-section"><strong>Personalization</strong><ul class="analyze-pers-list">${persItems.map((p) => `<li>${escapeHtml(p.label)}: ${escapeHtml(p.value)}</li>`).join("")}</ul></div>`;
+    } else {
+      persEl.innerHTML = "";
+    }
+  }
+
+  // Red flags
+  if (flagsEl) {
+    if (flags.length === 0) {
+      flagsEl.innerHTML =
+        '<div class="analyze-section"><strong>Red flags</strong><div class="muted">Нет критичных рисков</div></div>';
+    } else {
+      flagsEl.innerHTML = `<div class="analyze-section"><strong>Red flags</strong><ul class="analyze-flags-list">${flags.map((f) => {
+        const label = (f && f.label) || (typeof f === "string" ? f : "");
+        const code = (f && f.code) || "";
+        const ev = (f && f.evidence) || "";
+        return `<li class="analyze-flag-item"><strong>${escapeHtml(label)}</strong>${code ? ` <span class="muted">(${escapeHtml(code)})</span>` : ""}${ev ? ` <span class="muted">${escapeHtml(ev)}</span>` : ""}</li>`;
+      }).join("")}</ul></div>`;
+    }
   }
 }
 

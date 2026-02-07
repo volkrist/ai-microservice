@@ -429,12 +429,48 @@ h2 {
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+.analyze-short-hint {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  background: #fff3cd;
+  border: 1px solid #ffc107;
+  border-radius: 8px;
+  color: #856404;
+  font-weight: 500;
+}
+
 .analyze-section {
   margin-top: 12px;
 }
 
 .analyze-bullets {
   margin: 8px 0 0 18px;
+}
+
+/* UI v1: score, personalization, red_flags */
+.analyze-score-block {
+  margin-top: 8px;
+}
+.analyze-score-value {
+  font-size: 1.75rem;
+  font-weight: 700;
+}
+.analyze-score-label {
+  margin-left: 6px;
+  font-weight: 500;
+}
+.analyze-pers-list {
+  margin: 6px 0 0 18px;
+  padding: 0;
+  list-style: disc;
+}
+.analyze-flags-list {
+  margin: 6px 0 0 18px;
+  padding: 0;
+  list-style: disc;
+}
+.analyze-flag-item {
+  color: #c0392b;
 }
 
 @media (max-width: 900px) {
