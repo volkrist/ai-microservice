@@ -468,24 +468,50 @@ function renderUpdates(items) {
     const titleHtml = title
       ? `<span class="update-title">${escapeHtml(title)}</span>`
       : `<span class="update-title muted">(no title)</span>`;
+
     const when = it.changed_at || it.at || "";
     const whenHtml = when
       ? `<span class="update-meta muted">${escapeHtml(formatDate(when))}</span>`
       : "";
+
     const pillHtml = it.changed
       ? `<span class="pill pill-warn">changed</span>`
       : `<span class="pill">no</span>`;
-    return `<div class="update-row">
-  <div class="update-left">
-    <span class="update-id">#${escapeHtml(String(it.vacancy_id))}</span>
-    ${titleHtml}
-    ${whenHtml}
-  </div>
-  <div class="update-right">
-    ${pillHtml}
-    <button type="button" class="btn btn-small" data-open="${escapeHtml(String(it.vacancy_id))}">Open Details</button>
-  </div>
-</div>`;
+
+    // --- diff mini (+/- and %) ---
+    const ds = it.diff_stats || null;
+    const diffMini = (it.changed && ds && typeof ds === "object")
+      ? `<span class="update-meta muted">+${Number(ds.added ?? 0)} / -${Number(ds.removed ?? 0)} • ${Math.round(Number(ds.ratio ?? 0) * 100)}%</span>`
+      : "";
+
+    // --- diff preview toggle (only when changed + preview exists) ---
+    const hasPreview = it.changed && it.diff_preview && String(it.diff_preview).trim().length > 0;
+    const vid = String(it.vacancy_id);
+
+    const diffBtnHtml = hasPreview
+      ? `<button type="button" class="btn btn-small btn-ghost" data-diff="${escapeHtml(vid)}">View diff</button>`
+      : "";
+
+    const diffBlockHtml = hasPreview
+      ? `<pre class="diff-pre hidden" data-diff-body="${escapeHtml(vid)}">${escapeHtml(String(it.diff_preview))}</pre>`
+      : "";
+
+    return `
+      <div class="update-row">
+        <div class="update-left">
+          <span class="update-id">#${escapeHtml(vid)}</span>
+          ${titleHtml}
+          ${whenHtml}
+          ${diffMini}
+        </div>
+        <div class="update-right">
+          ${pillHtml}
+          ${diffBtnHtml}
+          <button type="button" class="btn btn-small" data-open="${escapeHtml(vid)}">Open Details</button>
+        </div>
+      </div>
+      ${diffBlockHtml}
+    `;
   }).join("");
 
   el.innerHTML = rows || `<div class="muted">No updates</div>`;
@@ -494,6 +520,16 @@ function renderUpdates(items) {
     btn.addEventListener("click", () => {
       const id = btn.getAttribute("data-open");
       if (id) openDetailsById(Number(id));
+    });
+  });
+
+  // toggle diff preview
+  el.querySelectorAll("button[data-diff]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-diff");
+      if (!id) return;
+      const pre = el.querySelector(`pre[data-diff-body="${CSS.escape(id)}"]`);
+      if (pre) pre.classList.toggle("hidden");
     });
   });
 }
@@ -838,7 +874,7 @@ function renderAnalyzeResult(r) {
           ${factorsSorted.map(d => `
             <div class="delta-row">
               <span class="delta-k">${escapeHtml(d.key)}</span>
-              <span class="delta-v ${d.n > 0 ? "delta-pos" : "delta-neg"}">${escapeHtml((d.n > 0 ? "+" : "") + String(d.n))}</span>
+              <span class="delta-v ${d.n > 0 ? "chip-pos" : (d.n < 0 ? "chip-neg" : "chip-zero")}">${escapeHtml((d.n > 0 ? "+" : "") + String(d.n))}</span>
             </div>
           `).join("")}
         </div>

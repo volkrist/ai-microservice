@@ -649,12 +649,7 @@ h2 {
 .delta-v {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   font-size: 12px;
-}
-
-.delta-pos {
-}
-
-.delta-neg {
+  font-weight: 700;
 }
 
 .analyze-bullets {
@@ -810,4 +805,47 @@ h2 {
   background: rgba(255, 255, 255, 0.08) !important;
   border: 1px solid rgba(255, 255, 255, 0.18);
   color: #eaf2ff;
+}
+
+/* score-tag — нормальный бейдж (GOOD / MAYBE / BAD) */
+.score-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-weight: 800;
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: 0.4px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.score-tag.score-low {
+  background: rgba(255, 80, 80, 0.18);
+  border-color: rgba(255, 80, 80, 0.35);
+  color: rgba(255, 255, 255, 0.95);
+}
+
+.score-tag.score-mid {
+  background: rgba(255, 190, 80, 0.16);
+  border-color: rgba(255, 190, 80, 0.3);
+}
+
+.score-tag.score-high {
+  background: rgba(80, 220, 140, 0.14);
+  border-color: rgba(80, 220, 140, 0.28);
+}
+
+.diff-pre {
+  margin: 8px 0 14px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.18);
+  overflow: auto;
+  max-height: 220px;
+  white-space: pre-wrap;
 }
