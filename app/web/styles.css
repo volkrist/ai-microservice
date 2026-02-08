@@ -122,6 +122,11 @@ h2 {
   cursor: not-allowed;
 }
 
+.btn-small {
+  font-size: 12px;
+  padding: 4px 8px;
+}
+
 .btn-ghost {
   background: transparent;
 }
@@ -405,22 +410,76 @@ h2 {
 .score-badge {
   padding: 2px 8px;
   border-radius: 999px;
+  border: 1px solid #ddd;
   font-weight: 700;
 }
 
 .score-high {
-  background: rgba(0, 255, 0, 0.12);
-  border: 1px solid rgba(0, 255, 0, 0.25);
+  background: #e9f7ef;
+  border-color: #b7e1c5;
 }
 
 .score-mid {
-  background: rgba(255, 255, 0, 0.12);
-  border: 1px solid rgba(255, 255, 0, 0.25);
+  background: #fff7e6;
+  border-color: #ffd79a;
 }
 
 .score-low {
-  background: rgba(255, 0, 0, 0.12);
-  border: 1px solid rgba(255, 0, 0, 0.25);
+  background: #fdecea;
+  border-color: #f5b5b0;
+}
+
+.analyze-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.analyze-score-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.score-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #ddd;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.analyze-hash {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.hint-warn,
+.hint-ok {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid #ddd;
+  font-size: 12px;
+}
+
+.hint-warn {
+  background: #fff3cd;
+  border-color: #ffe69c;
+}
+
+.hint-ok {
+  background: #e9f7ef;
+  border-color: #b7e1c5;
+}
+
+.score-why {
+  margin-top: 4px;
+  font-size: 12px;
 }
 
 .analyze-card {
@@ -451,26 +510,79 @@ h2 {
 .analyze-score-block {
   margin-top: 8px;
 }
+
 .analyze-score-value {
   font-size: 1.75rem;
   font-weight: 700;
 }
+
 .analyze-score-label {
   margin-left: 6px;
   font-weight: 500;
 }
+
 .analyze-pers-list {
   margin: 6px 0 0 18px;
   padding: 0;
   list-style: disc;
 }
+
 .analyze-flags-list {
   margin: 6px 0 0 18px;
   padding: 0;
   list-style: disc;
 }
+
 .analyze-flag-item {
   color: #c0392b;
+}
+
+.analyze-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid #ddd;
+  border-radius: 999px;
+  font-size: 0.9rem;
+}
+
+.chip-icon {
+  width: 16px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.9;
+}
+
+.chip-key {
+  text-transform: none;
+}
+
+.chip-val {
+  margin-left: 2px;
+}
+
+.chip-pos {
+  border-color: #b7e1c5;
+  background: #e9f7ef;
+}
+
+.chip-neg {
+  border-color: #f5b5b0;
+  background: #fdecea;
+}
+
+.chip-zero {
+  border-color: #ddd;
+  background: #fff;
 }
 
 @media (max-width: 900px) {
@@ -486,4 +598,59 @@ h2 {
   .analyze-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Dark theme fix: remove "paper white" blocks */
+.hint-ok,
+.hint-warn,
+.score-why {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #eaf2ff;
+}
+
+.hint-ok *,
+.hint-warn *,
+.score-why * {
+  color: inherit;
+}
+
+/* Chips */
+.chip {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #eaf2ff;
+}
+
+.chip-pos {
+  background: rgba(46, 204, 113, 0.14);
+  border-color: rgba(46, 204, 113, 0.3);
+}
+
+.chip-neg {
+  background: rgba(231, 76, 60, 0.14);
+  border-color: rgba(231, 76, 60, 0.3);
+}
+
+.chip-zero {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+/* Score badge (если тоже слишком белый) */
+.score-badge {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #eaf2ff;
+}
+
+/* Header meta / hash pill — dark theme fix */
+.analyze-card .badge,
+.analyze-card .hash,
+.analyze-card .hash-pill,
+.analyze-card .analyze-meta span,
+.analyze-card .analyze-header span {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #eaf2ff;
 }

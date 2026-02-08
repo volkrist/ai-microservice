@@ -637,42 +637,13 @@ function analyzeReset() {
   if (emptyEl) emptyEl.classList.remove("hidden");
   if (resultEl) {
     resultEl.classList.add("hidden");
-    const scoreEl = $("analyzeScore");
-    const persEl = $("analyzePersonalization");
-    const flagsEl = $("analyzeRedFlags");
-    if (scoreEl) scoreEl.innerHTML = "";
-    if (persEl) persEl.innerHTML = "";
-    if (flagsEl) flagsEl.innerHTML = "";
+    resultEl.innerHTML = "";
   }
-}
-
-/** Парсит из reason строку personalization: role+15, skills+6, senior0 → массив { label, value }. */
-function parsePersonalization(reason) {
-  if (!reason || typeof reason !== "string") return null;
-  const idx = reason.indexOf("personalization:");
-  if (idx === -1) return null;
-  const raw = reason.slice(idx + "personalization:".length).trim();
-  if (!raw) return null;
-  const labels = { role: "Role", skills: "Skills", senior: "Seniority" };
-  const items = [];
-  raw.split(",").forEach((part) => {
-    part = part.trim();
-    const m = part.match(/^(\w+)\s*([+-]?\d+)$/);
-    if (m) {
-      const key = m[1].toLowerCase();
-      const label = labels[key] || key[0].toUpperCase() + key.slice(1);
-      items.push({ label, value: m[2] });
-    }
-  });
-  return items.length ? items : null;
 }
 
 function renderAnalyzeResult(r) {
   const emptyEl = $("analyzeEmpty");
   const resultEl = $("analyzeResult");
-  const scoreEl = $("analyzeScore");
-  const persEl = $("analyzePersonalization");
-  const flagsEl = $("analyzeRedFlags");
 
   if (!r) {
     if (emptyEl) emptyEl.classList.remove("hidden");
@@ -685,46 +656,205 @@ function renderAnalyzeResult(r) {
 
   const flags = Array.isArray(r.red_flags) ? r.red_flags : [];
   const hasShortText = flags.some(
-    (f) => (f && (f.code || f.label || "")) === "suspicious_short_text"
+    f => (f && (f.code || f.label || "")) === "suspicious_short_text"
   );
+
+  const shortTextHint = hasShortText
+    ? '<div class="analyze-short-hint">Вставь полный текст вакансии (описание + требования)</div>'
+    : "";
+
+  const flagsHtml = flags.length
+    ? `<ul class="analyze-bullets">
+        ${flags.map(f => {
+      const label = (f && f.label) || (typeof f === "string" ? f : "");
+      const code = (f && f.code) || "";
+      const ev = (f && f.evidence) || "";
+      return `<li>
+            <div><strong>${escapeHtml(label)}</strong>${code ? ` <span class="muted">(${escapeHtml(code)})</span>` : ""}</div>
+            ${ev ? `<div class="muted">${escapeHtml(ev)}</div>` : ""}
+          </li>`;
+    }).join("")}
+      </ul>`
+    : `<div class="muted">No red flags</div>`;
+
+  // --- Personalization: парсим из reason строку вида "personalization: role +15, skills +6, senior 0"
+  const reasonText = String(r.reason || "");
+  let personalizationItems = [];
+  const m = reasonText.match(/personalization\s*:\s*([^\n\r]+)/i);
+  if (m && m[1]) {
+    const raw = m[1]
+      .split(/[;,|]/)
+      .map(s => s.trim())
+      .filter(Boolean);
+
+    personalizationItems = raw.map(part => {
+      // role+20, skills+8, senior0, senior 0
+      let mm = part.match(/^([a-zA-Z_]+)\s*([+-]?\d+)$/);
+      if (!mm) mm = part.match(/^([a-zA-Z_]+)\s*([+-]?\d+)\b/);
+      if (!mm) mm = part.match(/^([a-zA-Z_]+)([+-]?\d+)$/); // без пробела
+
+      if (mm) return { key: mm[1], val: mm[2] };
+
+      const mm2 = part.match(/^([a-zA-Z_]+)\s+(.+)$/);
+      if (mm2) return { key: mm2[1], val: mm2[2] };
+
+      return { key: part, val: "" };
+    });
+  }
+
+  const personalizationHtml = personalizationItems.length
+    ? `<div class="analyze-section">
+         <div><strong>Personalization</strong></div>
+         <div class="analyze-chips">
+           ${personalizationItems.map(it => {
+      const k = escapeHtml(it.key);
+      const vRaw = String(it.val ?? "");
+      const v = escapeHtml(vRaw);
+
+      const n = Number(vRaw);
+      const icon = Number.isFinite(n) ? (n > 0 ? "✔" : (n < 0 ? "✖" : "●")) : "●";
+      const iconCls = Number.isFinite(n) ? (n > 0 ? "chip-pos" : (n < 0 ? "chip-neg" : "chip-zero")) : "chip-zero";
+
+      return `<span class="chip ${iconCls}">
+    <span class="chip-icon" aria-hidden="true">${icon}</span>
+    <span class="chip-key">${k}</span>
+    ${vRaw !== "" ? `<span class="chip-val"><strong>${v}</strong></span>` : ""}
+  </span>`;
+    }).join("")}
+         </div>
+       </div>`
+    : "";
+
   const scoreNum = Number(r.score);
-  const scoreLabel =
-    scoreNum >= 70 ? "подходит" : scoreNum >= 40 ? "сомнительно" : "плохо";
-  const cls =
-    scoreNum >= 70 ? "score-high" : scoreNum >= 40 ? "score-mid" : "score-low";
+  const cls = scoreNum >= 70 ? "score-high" : (scoreNum >= 40 ? "score-mid" : "score-low");
+  const scoreLabel = scoreNum >= 70 ? "GOOD" : (scoreNum >= 40 ? "MAYBE" : "BAD");
+  const textHash = String(r.text_hash || "");
+  const flagsCount = Array.isArray(r.red_flags) ? r.red_flags.length : 0;
 
-  // Score
-  if (scoreEl) {
-    scoreEl.innerHTML = hasShortText
-      ? '<div class="analyze-short-hint">Вставь полный текст вакансии (описание + требования)</div>'
-      : "";
-    scoreEl.innerHTML += `<div class="analyze-score-block"><span class="analyze-score-value ${cls}">${escapeHtml(String(r.score ?? ""))}</span> <span class="analyze-score-label">${escapeHtml(scoreLabel)}</span></div>`;
+  const headerHtml = `
+  <div class="analyze-header">
+    <div class="analyze-header-left">
+      <div class="analyze-score-line">
+        <span class="score-badge ${cls}">${escapeHtml(String(r.score ?? ""))}</span>
+        <span class="score-tag ${cls}">${escapeHtml(scoreLabel)}</span>
+      </div>
+      ${textHash ? `<div class="muted analyze-hash">hash: ${escapeHtml(textHash.slice(0, 10))}…</div>` : ""}
+    </div>
+    <div class="analyze-header-right">
+      <span class="muted">flags: <strong>${flagsCount}</strong></span>
+    </div>
+  </div>
+`;
+
+  let confidenceHint = "";
+  if (hasShortText) {
+    confidenceHint = `<div class="hint-warn">Short description — confidence reduced</div>`;
+  } else if (scoreNum >= 70 && flagsCount === 0) {
+    confidenceHint = `<div class="hint-ok">High confidence match</div>`;
   }
 
-  // Personalization (только если есть блок в reason)
-  const persItems = parsePersonalization(r.reason || "");
-  if (persEl) {
-    if (persItems && persItems.length) {
-      persEl.innerHTML = `<div class="analyze-section"><strong>Personalization</strong><ul class="analyze-pers-list">${persItems.map((p) => `<li>${escapeHtml(p.label)}: ${escapeHtml(p.value)}</li>`).join("")}</ul></div>`;
+  function humanKey(k) {
+    const key = String(k || "").toLowerCase();
+    if (key === "role") return "role";
+    if (key === "skills") return "skills";
+    if (key === "senior" || key === "seniority" || key === "level") return "seniority";
+    return key || "factor";
+  }
+  function signOf(n) {
+    const x = Number(n);
+    if (!Number.isFinite(x)) return "";
+    return x > 0 ? "+" : (x < 0 ? "-" : "0");
+  }
+
+  let whyLine = "";
+  if (hasShortText) {
+    whyLine = "Short text — result may be incomplete";
+  } else if (Array.isArray(personalizationItems) && personalizationItems.length) {
+    const parts = personalizationItems.slice(0, 3).map(it => {
+      const s = signOf(it.val);
+      const key = humanKey(it.key);
+      if (s === "+") return `matched ${key}`;
+      if (s === "-") return `mismatch ${key}`;
+      if (s === "0") return `neutral ${key}`;
+      return key;
+    });
+    if (scoreNum >= 70 && (Array.isArray(flags) ? flags.length : 0) === 0) {
+      whyLine = parts.join(", ");
     } else {
-      persEl.innerHTML = "";
+      whyLine = parts.join(", ");
     }
+  } else {
+    if (scoreNum >= 70) whyLine = "Looks relevant based on description";
+    else if (scoreNum >= 40) whyLine = "Partially relevant, needs review";
+    else whyLine = "Low match to profile";
   }
+  const whyHtml = whyLine ? `<div class="score-why muted">${escapeHtml(whyLine)}</div>` : "";
 
-  // Red flags
-  if (flagsEl) {
-    if (flags.length === 0) {
-      flagsEl.innerHTML =
-        '<div class="analyze-section"><strong>Red flags</strong><div class="muted">Нет критичных рисков</div></div>';
-    } else {
-      flagsEl.innerHTML = `<div class="analyze-section"><strong>Red flags</strong><ul class="analyze-flags-list">${flags.map((f) => {
-        const label = (f && f.label) || (typeof f === "string" ? f : "");
-        const code = (f && f.code) || "";
-        const ev = (f && f.evidence) || "";
-        return `<li class="analyze-flag-item"><strong>${escapeHtml(label)}</strong>${code ? ` <span class="muted">(${escapeHtml(code)})</span>` : ""}${ev ? ` <span class="muted">${escapeHtml(ev)}</span>` : ""}</li>`;
-      }).join("")}</ul></div>`;
+  const detailsOpen = false;
+  const debugText = r.debug ? String(r.debug) : "";
+  const hasDebug = Boolean(debugText);
+
+  const detailsHtml = `
+  <div class="analyze-section">
+    <button class="btn btn-small" id="toggleAnalyzeDetails" type="button">
+      ${detailsOpen ? "Hide details" : "Show details"}
+    </button>
+
+    <div id="analyzeDetailsBody" class="${detailsOpen ? "" : "hidden"}" style="margin-top:8px;">
+      <div><strong>Reason</strong></div>
+      <pre class="detail-reason">${escapeHtml(reasonText)}</pre>
+
+      ${hasDebug ? `
+        <div style="margin-top:10px;"><strong>Debug</strong></div>
+        <pre class="detail-reason">${escapeHtml(debugText)}</pre>
+      ` : ""}
+    </div>
+  </div>
+`;
+
+  if (resultEl) {
+    resultEl.innerHTML = `
+      <div class="analyze-card">
+        ${shortTextHint}
+        ${headerHtml}
+        ${confidenceHint}
+        ${whyHtml}
+        ${personalizationHtml}
+        ${detailsHtml}
+
+        <div class="analyze-section">
+          <div class="detail-field"><strong>Red flags</strong></div>
+          ${flagsHtml}
+        </div>
+      </div>
+    `;
+
+    const btn = $("toggleAnalyzeDetails");
+    const body = $("analyzeDetailsBody");
+    if (btn && body) {
+      btn.addEventListener("click", () => {
+        const isHidden = body.classList.contains("hidden");
+        if (isHidden) {
+          body.classList.remove("hidden");
+          btn.textContent = "Hide details";
+        } else {
+          body.classList.add("hidden");
+          btn.textContent = "Show details";
+        }
+      });
     }
+
+    resultEl.classList.remove("hidden");
   }
+}
+
+function stripInjectedAnalysis(text) {
+  return String(text || "")
+    .replace(/^\s*Score\s*:\s*.*$/gim, "")
+    .replace(/^\s*Score\s+reason\s*:\s*.*$/gim, "")
+    .replace(/^\s*Red\s+flags?\s*:\s*.*$/gim, "")
+    .replace(/^\s*personalization\s*:\s*.*$/gim, "")
+    .trim();
 }
 
 async function analyzeViaApi(text) {
@@ -747,16 +877,25 @@ function initAnalyze() {
   const input = $("analyzeInput");
   if (!btn || !clearBtn || !input) return;
 
-  // сохраняем текст Analyze при любом вводе
-  input.addEventListener("input", () => {
-    patchState({ analyzeText: input.value });
-  });
+  // ОБЯЗАТЕЛЬНЫЙ ФИКС №1: любое изменение текста → результат анализа сбрасывается
+  const ta = $("analyzeInput");
+  if (ta && !ta._resetBound) {
+    ta.addEventListener("input", () => {
+      uiState.analyzeResult = null;
+      uiState.analyzeTextHash = null;
+      saveState();
+      renderAnalyzeResult(null);
+    });
+    ta._resetBound = true;
+  }
 
   btn.addEventListener("click", async () => {
     $("analyzeError").classList.add("hidden");
     $("analyzeError").textContent = "";
 
-    const text = input.value.trim();
+    // ОБЯЗАТЕЛЬНЫЙ ФИКС №2: Analyze ВСЕГДА берёт текст только из textarea и чистит встроенные Score
+    const raw = ta ? ta.value : "";
+    const text = stripInjectedAnalysis(raw).trim();
     if (!text) {
       $("analyzeError").textContent = "Paste vacancy text first.";
       $("analyzeError").classList.remove("hidden");
@@ -769,21 +908,19 @@ function initAnalyze() {
 
     try {
       const r = await analyzeViaApi(text);
-      const normalized = {
-        score: r.score,
-        reason: r.reason,
-        red_flags: Array.isArray(r.red_flags) ? r.red_flags : [],
-      };
+      if (ta && ta.value !== text) {
+        ta.value = text;
+      }
+      // 1 точка фикса: всегда state → save → render (UI рисуется из состояния)
+      uiState.analyzeResult = r;
+      uiState.analyzeTextHash = r.text_hash ?? null;
+      saveState();
+      renderAnalyzeResult(r);
 
-      renderAnalyzeResult(normalized);
-
-      // сохраняем состояние Analyze в uiState
       patchState({
         activeView: "analyze",
         analyzeText: text,
-        analyzeResult: normalized,
         analyzeVacancyId: selectedVacancy?.id ?? null,
-        analyzeTextHash: r.text_hash ?? null,
       });
     } catch (e) {
       const msg = (e && e.message) ? e.message : String(e);
@@ -798,12 +935,16 @@ function initAnalyze() {
 
   clearBtn.addEventListener("click", () => {
     input.value = "";
-    analyzeReset();
+    $("analyzeError").classList.add("hidden");
+    $("analyzeError").textContent = "";
+    // 1 точка фикса: сброс — всегда state → save → render
+    uiState.analyzeResult = null;
+    uiState.analyzeTextHash = null;
+    saveState();
+    renderAnalyzeResult(null);
     patchState({
       analyzeText: "",
-      analyzeResult: null,
       analyzeVacancyId: null,
-      analyzeTextHash: null,
     });
   });
 
