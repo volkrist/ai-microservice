@@ -6,12 +6,17 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import get_db
-from app.db.repo import analysis_cache_key_raw, get_analysis_cache, save_analysis_cache
+from app.db.repo import (
+    analysis_cache_key_raw,
+    get_analysis_cache,
+    get_or_create_profile,
+    profile_model_to_dict,
+    save_analysis_cache,
+)
 from app.schemas import AnalyzeTextRequest, AnalyzeTextResponse
 from app.services.analysis_postprocess import postprocess_analysis
 from app.services.openai_analyze import analyze_with_ai
 from app.services.personalize import personalize_response
-from app.services.profile import get_profile
 
 router = APIRouter(prefix="/analyze", tags=["analyze"])
 
@@ -36,21 +41,57 @@ async def _normalize_response(
     Пайплайн (общий для cache-hit и fresh):
     raw (LLM или cache) → personalize_response (profile.json) → postprocess_analysis (DB-профиль).
     """
-    # 1) персонализация под profile.json
+    t = (text or "").strip()
+
+    # 1) ранний fallback только для действительно коротких и «однословных» текстов:
+    # дешёвый и предсказуемый ответ независимо от cache/LLM.
+    if len(t) < 30 and t.count(" ") < 3:
+        flags = [
+            {
+                "code": "suspicious_short_text",
+                "label": "suspicious_short_text",
+                "evidence": None,
+            }
+        ]
+        out = {
+            "score": 0,
+            "reason": "Text too short or not a vacancy description",
+            "red_flags": flags,
+            "cached": cached,
+        }
+        if text_hash:
+            out["text_hash"] = text_hash
+        return out
+
+    # 2) страховка: если RAW-результат неожиданно не dict — возвращаем пустой валидный ответ
+    if not isinstance(data, dict):
+        flags = [
+            {
+                "code": "invalid_llm_response",
+                "label": "invalid_llm_response",
+                "evidence": None,
+            }
+        ]
+        out = {
+            "score": 0,
+            "reason": "Empty analysis result",
+            "red_flags": flags,
+            "cached": cached,
+        }
+        if text_hash:
+            out["text_hash"] = text_hash
+        return out
+
+    # 3) персонализация под profile.json
     personalized = await personalize_response(db, text, data)
 
-    # 2) постпроцессинг (caps/штрафы/фильтры по DB-профилю)
-    base_red_flags = personalized.get("red_flags") or []
-    base_score = int(personalized.get("score", 0))
-    score, red_flags = postprocess_analysis(
-        text, base_score, base_red_flags, profile=profile
-    )
-
-    out = {
-        "score": score,
+    # 2) постпроцессинг (caps/штрафы/фильтры + profile-fit + personalization)
+    base_result = {
+        "score": int(personalized.get("score", 0)),
         "reason": (personalized.get("reason") or "").strip() or "",
-        "red_flags": red_flags,
+        "red_flags": personalized.get("red_flags") or [],
     }
+    out = postprocess_analysis(base_result, text, profile=profile)
     out["cached"] = cached
     if text_hash:
         out["text_hash"] = text_hash
@@ -64,13 +105,9 @@ async def analyze_text(payload: AnalyzeTextRequest, db: AsyncSession = Depends(g
     # модель LLM влияет на RAW-ответ и входит в ключ RAW-кэша
     model = _get_openai_model()
 
-    # профиль влияет и на персонализацию, и на ключ кэша анализа
-    profile_model = await get_profile(db)
-    profile_data = (
-        profile_model.__dict__
-        if hasattr(profile_model, "__dict__")
-        else dict(profile_model)
-    )
+    # профиль из БД для персонализации и постпроцессинга
+    profile_model = await get_or_create_profile(db)
+    profile_data = profile_model_to_dict(profile_model) if profile_model else {}
 
     # RAW-кэш зависит только от текста и модели (не от профиля)
     text_hash = analysis_cache_key_raw(text, model)

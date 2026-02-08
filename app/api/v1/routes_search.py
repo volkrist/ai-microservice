@@ -8,14 +8,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import get_db
 from app.db.repo import (
+    analysis_cache_key_raw,
     get_or_create_profile,
+    profile_model_to_dict,
     search_vacancies_local,
     set_tracked,
-    analysis_cache_key_raw,
 )
 from app.db.repos.vacancies_repo import vacancies_repo
 from app.db.repos.job_analysis_repo import job_analysis_repo
 from app.schemas import AnalyzeTextResponse
+from app.services.analysis_postprocess import postprocess_analysis
 from app.services.openai_analyze import analyze_with_ai
 from app.services.personalize import personalize_response
 from app.services.red_flags import detect_red_flags
@@ -133,12 +135,22 @@ async def analyze_vacancy(vacancy_id: int, db: AsyncSession = Depends(get_db)):
     llm_result = await loop.run_in_executor(None, analyze_with_ai, text)
 
     # 5) персонализация под профиль
-    result = await personalize_response(db, text, llm_result)
+    base_result = await personalize_response(db, text, llm_result)
+    base_result = {
+        "score": int(base_result.get("score", 0)),
+        "reason": (base_result.get("reason") or "").strip() or "",
+        "red_flags": base_result.get("red_flags") or [],
+    }
 
-    # 6) сохранить финальный результат
+    # 6) постпроцессинг (caps/штрафы/profile-fit + personalization), профиль из БД
+    profile_model = await get_or_create_profile(db)
+    profile = profile_model_to_dict(profile_model) if profile_model else {}
+    result = postprocess_analysis(base_result, text, profile=profile)
+
+    # 7) сохранить финальный результат
     saved = await job_analysis_repo.save(db, vacancy_id, result)
 
-    # 7) прикрепить text_hash к ответу, чтобы UI мог хранить state по hash
+    # 8) прикрепить text_hash к ответу, чтобы UI мог хранить state по hash
     if isinstance(saved, dict):
         saved["text_hash"] = text_hash
         return saved

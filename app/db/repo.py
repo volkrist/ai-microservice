@@ -49,6 +49,47 @@ def analysis_cache_key_raw(text: str, model: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def profile_model_to_dict(p) -> dict:
+    """Профиль из БД в dict для postprocess_analysis / personalization."""
+    if not p:
+        return {}
+    skills = []
+    if getattr(p, "skills", None):
+        try:
+            skills = (
+                json.loads(p.skills) if isinstance(p.skills, str) else list(p.skills)
+            )
+        except (TypeError, ValueError):
+            pass
+    focus_roles = []
+    if getattr(p, "focus_roles", None):
+        try:
+            focus_roles = (
+                json.loads(p.focus_roles)
+                if isinstance(p.focus_roles, str)
+                else list(p.focus_roles)
+            )
+        except (TypeError, ValueError):
+            pass
+    keywords_default = []
+    if getattr(p, "keywords_default", None):
+        try:
+            keywords_default = (
+                json.loads(p.keywords_default)
+                if isinstance(p.keywords_default, str)
+                else list(p.keywords_default)
+            )
+        except (TypeError, ValueError):
+            pass
+    return {
+        "skills": skills,
+        "level": getattr(p, "level", None) or "junior",
+        "work_format": getattr(p, "work_format", None) or "any",
+        "focus_roles": focus_roles,
+        "keywords_default": keywords_default,
+    }
+
+
 async def get_or_create_profile(session: AsyncSession) -> Profile:
     res = await session.execute(select(Profile).where(Profile.id == 1))
     p = res.scalar_one_or_none()

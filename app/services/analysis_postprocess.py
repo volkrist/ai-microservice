@@ -178,7 +178,9 @@ def postprocess_analysis(
         "red_flags": flags,
     }
 
-    removed_flags = sorted(set(codes_before) - {f.get("code") for f in flags if isinstance(f, dict)})
+    removed_flags = sorted(
+        set(codes_before) - {f.get("code") for f in flags if isinstance(f, dict)}
+    )
     try:
         logger.info(
             "postprocess_analysis: raw_score=%s -> after_profile=%s -> final_score=%s, "
@@ -194,9 +196,36 @@ def postprocess_analysis(
         pass
 
     # --- personalization ---
+    base_score = final_score
     profile = profile or {}
     features = extract_features(text)
     result = apply_personalization(result, profile, features)
+
+    # debug: разбор персонализации (без изменения контракта)
+    try:
+        r = result.get("_debug_role", 0)
+        s = result.get("_debug_skills", 0)
+        sn = result.get("_debug_senior", 0)
+        sm = result.get("_debug_sum", 0)
+        fb = result.get("_debug_final_before_clamp", result.get("score"))
+        fa = result.get("_debug_final_after_clamp", result.get("score"))
+        cl = result.get("_debug_clamped", False)
+        result["debug"] = (
+            f"base={base_score} role={r:+d} skills={s:+d} senior={sn:+d} "
+            f"sum={sm:+d} final={fa} clamped={str(cl).lower()}"
+        )
+        for k in (
+            "_debug_role",
+            "_debug_skills",
+            "_debug_senior",
+            "_debug_sum",
+            "_debug_final_before_clamp",
+            "_debug_final_after_clamp",
+            "_debug_clamped",
+        ):
+            result.pop(k, None)
+    except Exception:
+        pass
 
     # hard cleanup: suspicious_short_text must exist ONLY for truly short inputs
     if len((text or "").strip()) >= 30:
@@ -207,5 +236,50 @@ def postprocess_analysis(
             if not (isinstance(rf, dict) and rf.get("code") == "suspicious_short_text")
             and rf != "suspicious_short_text"
         ]
+
+    # hard_cap по флагам seniority / years / senior_only
+    rfs = result.get("red_flags") or []
+
+    def _has_code(code: str) -> bool:
+        return any(
+            (isinstance(rf, dict) and rf.get("code") == code) or rf == code
+            for rf in rfs
+        )
+
+    has_seniority_mismatch = _has_code("seniority_mismatch")
+    has_years_5_plus = _has_code("years_5_plus")
+    has_senior_only = _has_code("senior_only")
+
+    count = sum([has_seniority_mismatch, has_years_5_plus, has_senior_only])
+    if count >= 2:
+        cap = 28
+        reasons = [
+            c
+            for c, v in [
+                ("seniority_mismatch", has_seniority_mismatch),
+                ("years_5_plus", has_years_5_plus),
+                ("senior_only", has_senior_only),
+            ]
+            if v
+        ]
+        cap_reason = ", ".join(reasons) + " -> " + str(cap)
+    elif has_senior_only:
+        cap = 35
+        cap_reason = "senior_only -> 35"
+    elif has_years_5_plus:
+        cap = 40
+        cap_reason = "years_5_plus -> 40"
+    elif has_seniority_mismatch:
+        cap = 45
+        cap_reason = "seniority_mismatch -> 45"
+    else:
+        cap = None
+        cap_reason = None
+
+    if cap is not None:
+        result["score"] = min(result["score"], cap)
+        result["reason"] = (
+            (result.get("reason") or "").strip() + " | hard_cap: " + cap_reason
+        )
 
     return result

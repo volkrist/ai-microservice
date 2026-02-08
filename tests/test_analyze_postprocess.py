@@ -14,18 +14,19 @@ def test_long_text_suspicious_removed_and_score_high():
     base_score = 90
     flags = [_flag(RedFlagCode.SUSPICIOUS_SHORT_TEXT)]
 
+    result_in = {"score": base_score, "reason": "", "red_flags": flags}
     # no-cache сценарий
-    score1, flags1 = postprocess_analysis(text, base_score, flags, profile=None)
+    out1 = postprocess_analysis(result_in, text, profile=None)
     # cache сценарий (тот же текст/флаги)
-    score2, flags2 = postprocess_analysis(text, base_score, flags, profile=None)
+    out2 = postprocess_analysis(result_in, text, profile=None)
 
     # suspicious_short_text должен быть удалён
-    assert all(f["code"] != RedFlagCode.SUSPICIOUS_SHORT_TEXT.value for f in flags1)
+    assert all(f["code"] != RedFlagCode.SUSPICIOUS_SHORT_TEXT.value for f in out1["red_flags"])
     # скор почти не меняется (никаких других флагов/штрафов нет)
-    assert score1 == base_score
+    assert out1["score"] == base_score
     # cache / no-cache дают одинаковый результат
-    assert score1 == score2
-    assert flags1 == flags2
+    assert out1["score"] == out2["score"]
+    assert out1["red_flags"] == out2["red_flags"]
 
 
 def test_short_text_suspicious_kept_and_score_lower():
@@ -34,16 +35,17 @@ def test_short_text_suspicious_kept_and_score_lower():
     base_score = 90
     flags = [_flag(RedFlagCode.SUSPICIOUS_SHORT_TEXT)]
 
-    score1, flags1 = postprocess_analysis(text, base_score, flags, profile=None)
-    score2, flags2 = postprocess_analysis(text, base_score, flags, profile=None)
+    result_in = {"score": base_score, "reason": "", "red_flags": flags}
+    out1 = postprocess_analysis(result_in, text, profile=None)
+    out2 = postprocess_analysis(result_in, text, profile=None)
 
     # suspicious_short_text должен остаться
-    assert any(f["code"] == RedFlagCode.SUSPICIOUS_SHORT_TEXT.value for f in flags1)
+    assert any(f["code"] == RedFlagCode.SUSPICIOUS_SHORT_TEXT.value for f in out1["red_flags"])
     # caps + штрафы должны снизу ограничить скор
-    assert score1 < base_score
+    assert out1["score"] < base_score
     # cache / no-cache эквивалентны
-    assert score1 == score2
-    assert flags1 == flags2
+    assert out1["score"] == out2["score"]
+    assert out1["red_flags"] == out2["red_flags"]
 
 
 def test_multiple_real_flags_reduce_score_and_whitelist_caps():
@@ -59,12 +61,14 @@ def test_multiple_real_flags_reduce_score_and_whitelist_caps():
         _flag(RedFlagCode.NO_TECH_STACK),
     ]
 
-    score, out_flags = postprocess_analysis(text, base_score, flags, profile=None)
+    result_in = {"score": base_score, "reason": "", "red_flags": flags}
+    out = postprocess_analysis(result_in, text, profile=None)
+    out_flags = out["red_flags"]
 
     codes = {f["code"] for f in out_flags}
     assert RedFlagCode.NO_SALARY.value in codes
     assert RedFlagCode.NO_TECH_STACK.value in codes
 
     # скор должен сильно просесть (caps по whitelist + сумма штрафов)
-    assert score < base_score
-    assert score <= 50
+    assert out["score"] < base_score
+    assert out["score"] <= 50

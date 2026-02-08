@@ -70,7 +70,9 @@ def apply_personalization(result: dict, profile: dict, features) -> dict:
 
     # apply
     delta = role_bonus + skill_bonus + senior_penalty
-    score = _cap(score + delta, 0, 100)
+    final_before_clamp = score + delta
+    score = _cap(final_before_clamp, 0, 100)
+    clamped = final_before_clamp != score
 
     if delta != 0:
         reason = (
@@ -78,5 +80,13 @@ def apply_personalization(result: dict, profile: dict, features) -> dict:
             f"role+{role_bonus}, skills+{skill_bonus}, senior{senior_penalty}"
         )
 
-    return {"score": score, "reason": reason, "red_flags": red_flags}
+    out = {"score": score, "reason": reason, "red_flags": red_flags}
+    out["_debug_role"] = role_bonus
+    out["_debug_skills"] = skill_bonus
+    out["_debug_senior"] = senior_penalty
+    out["_debug_sum"] = delta
+    out["_debug_final_before_clamp"] = final_before_clamp
+    out["_debug_final_after_clamp"] = score
+    out["_debug_clamped"] = clamped
+    return out
 
