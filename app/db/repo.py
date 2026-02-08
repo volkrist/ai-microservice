@@ -3,6 +3,8 @@ import hashlib
 from datetime import datetime, timedelta
 from sqlalchemy import select, update, or_, and_
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.hashing import sha256_text
 from app.db.models import (
     AnalysisCache,
     JobAnalysis,
@@ -32,10 +34,6 @@ VACANCY_ATTRS = {
 
 
 ANALYZER_VERSION = "v2_personal"  # bump при изменении LLM промпта/normalize/postprocess
-
-
-def sha256_text(s: str) -> str:
-    return hashlib.sha256(s.encode("utf-8")).hexdigest()
 
 
 def analysis_cache_key_raw(text: str, model: str) -> str:

@@ -5,6 +5,7 @@ import os
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.hashing import sha256_text
 from app.db.base import get_db
 from app.db.repo import (
     analysis_cache_key_raw,
@@ -58,6 +59,7 @@ async def _normalize_response(
             "reason": "Text too short or not a vacancy description",
             "red_flags": flags,
             "cached": cached,
+            "text_only_hash": sha256_text(t),
         }
         if text_hash:
             out["text_hash"] = text_hash
@@ -77,6 +79,7 @@ async def _normalize_response(
             "reason": "Empty analysis result",
             "red_flags": flags,
             "cached": cached,
+            "text_only_hash": sha256_text(t),
         }
         if text_hash:
             out["text_hash"] = text_hash
@@ -95,6 +98,7 @@ async def _normalize_response(
     out["cached"] = cached
     if text_hash:
         out["text_hash"] = text_hash
+    out["text_only_hash"] = sha256_text(t)
     return out
 
 

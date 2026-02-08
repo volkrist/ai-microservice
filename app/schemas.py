@@ -103,6 +103,7 @@ class AnalyzeTextResponse(BaseModel):
     # опциональные поля для отладки/прозрачности
     cached: Optional[bool] = None
     text_hash: Optional[str] = None
+    text_only_hash: Optional[str] = None  # sha256(text) для сравнения на клиенте
     debug: Optional[str] = None
 
 

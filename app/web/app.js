@@ -24,6 +24,7 @@ let uiState = {
   analyzeResult: null,
   analyzeVacancyId: null,
   analyzeTextHash: null,
+  analyzeLastHash: null,
 };
 
 function loadState() {
@@ -626,6 +627,37 @@ function initTabs() {
 }
 
 // Analyze
+let analyzeHashSeq = 0;
+
+async function sha256Hex(s) {
+  const data = new TextEncoder().encode(s);
+  const buf = await crypto.subtle.digest("SHA-256", data);
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function updateAnalyzeButtonState() {
+  const btn = $("analyzeBtn");
+  const ta = $("analyzeInput");
+  if (!btn || !ta) return;
+
+  const current = stripInjectedAnalysis(ta.value || "");
+  const hasText = current.trim().length > 0;
+
+  if (!hasText) {
+    btn.disabled = true;
+    return;
+  }
+
+  const seq = ++analyzeHashSeq;
+  const currentHash = await sha256Hex(current);
+
+  if (seq !== analyzeHashSeq) return;
+
+  const isSame = uiState.analyzeLastHash && currentHash === uiState.analyzeLastHash;
+
+  btn.disabled = !!isSame || !!uiState.analyzeInFlight;
+}
+
 function analyzeReset() {
   const errEl = $("analyzeError");
   const emptyEl = $("analyzeEmpty");
@@ -885,15 +917,17 @@ function initAnalyze() {
       uiState.analyzeTextHash = null;
       saveState();
       renderAnalyzeResult(null);
+      updateAnalyzeButtonState();
     });
     ta._resetBound = true;
   }
+
+  updateAnalyzeButtonState();
 
   btn.addEventListener("click", async () => {
     $("analyzeError").classList.add("hidden");
     $("analyzeError").textContent = "";
 
-    // ОБЯЗАТЕЛЬНЫЙ ФИКС №2: Analyze ВСЕГДА берёт текст только из textarea и чистит встроенные Score
     const raw = ta ? ta.value : "";
     const text = stripInjectedAnalysis(raw).trim();
     if (!text) {
@@ -904,16 +938,17 @@ function initAnalyze() {
 
     const oldText = btn.textContent;
     btn.textContent = "Analyzing...";
-    btn.disabled = true;
+    uiState.analyzeInFlight = true;
+    updateAnalyzeButtonState();
 
     try {
       const r = await analyzeViaApi(text);
       if (ta && ta.value !== text) {
         ta.value = text;
       }
-      // 1 точка фикса: всегда state → save → render (UI рисуется из состояния)
       uiState.analyzeResult = r;
       uiState.analyzeTextHash = r.text_hash ?? null;
+      uiState.analyzeLastHash = (r.text_only_hash ?? r.text_hash) ?? null;
       saveState();
       renderAnalyzeResult(r);
 
@@ -929,7 +964,8 @@ function initAnalyze() {
       analyzeReset();
     } finally {
       btn.textContent = oldText;
-      btn.disabled = false;
+      uiState.analyzeInFlight = false;
+      updateAnalyzeButtonState();
     }
   });
 
@@ -940,8 +976,10 @@ function initAnalyze() {
     // 1 точка фикса: сброс — всегда state → save → render
     uiState.analyzeResult = null;
     uiState.analyzeTextHash = null;
+    uiState.analyzeLastHash = null;
     saveState();
     renderAnalyzeResult(null);
+    updateAnalyzeButtonState();
     patchState({
       analyzeText: "",
       analyzeVacancyId: null,
@@ -1102,6 +1140,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (uiState.analyzeResult) {
       renderAnalyzeResult(uiState.analyzeResult);
+    }
+    if (typeof updateAnalyzeButtonState === "function") {
+      updateAnalyzeButtonState();
     }
   } catch {
     // не ломаем UI при ошибке ре-гидратации Analyze
