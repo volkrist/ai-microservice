@@ -540,6 +540,33 @@ h2 {
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+.analyze-summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  margin-bottom: 10px;
+}
+
+.analyze-badges {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.analyze-card .badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+}
+
+.badge-warn {
+  border-color: rgba(200, 80, 0, 0.55);
+}
+
 .analyze-short-hint {
   margin-bottom: 12px;
   padding: 10px 12px;

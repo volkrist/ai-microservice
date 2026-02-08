@@ -722,7 +722,6 @@ function analyzeReset() {
 function renderAnalyzeResult(r) {
   const emptyEl = $("analyzeEmpty");
   const resultEl = $("analyzeResult");
-
   if (!r) {
     if (emptyEl) emptyEl.classList.remove("hidden");
     if (resultEl) resultEl.classList.add("hidden");
@@ -744,19 +743,20 @@ function renderAnalyzeResult(r) {
   const flagsHtml = flags.length
     ? `<ul class="analyze-bullets">
         ${flags.map(f => {
-      const label = (f && f.label) || (typeof f === "string" ? f : "");
-      const code = (f && f.code) || "";
-      const ev = (f && f.evidence) || "";
-      return `<li>
+          const label = (f && f.label) || (typeof f === "string" ? f : "");
+          const code = (f && f.code) || "";
+          const ev = (f && f.evidence) || "";
+          return `<li>
             <div><strong>${escapeHtml(label)}</strong>${code ? ` <span class="muted">(${escapeHtml(code)})</span>` : ""}</div>
             ${ev ? `<div class="muted">${escapeHtml(ev)}</div>` : ""}
           </li>`;
-    }).join("")}
+        }).join("")}
       </ul>`
     : `<div class="muted">No red flags</div>`;
 
-  // --- Personalization: парсим из reason строку вида "personalization: role +15, skills +6, senior 0"
   const reasonText = String(r.reason || "");
+
+  // --- Personalization chips (как у тебя было)
   let personalizationItems = [];
   const m = reasonText.match(/personalization\s*:\s*([^\n\r]+)/i);
   if (m && m[1]) {
@@ -766,16 +766,12 @@ function renderAnalyzeResult(r) {
       .filter(Boolean);
 
     personalizationItems = raw.map(part => {
-      // role+20, skills+8, senior0, senior 0
       let mm = part.match(/^([a-zA-Z_]+)\s*([+-]?\d+)$/);
       if (!mm) mm = part.match(/^([a-zA-Z_]+)\s*([+-]?\d+)\b/);
-      if (!mm) mm = part.match(/^([a-zA-Z_]+)([+-]?\d+)$/); // без пробела
-
+      if (!mm) mm = part.match(/^([a-zA-Z_]+)([+-]?\d+)$/);
       if (mm) return { key: mm[1], val: mm[2] };
-
       const mm2 = part.match(/^([a-zA-Z_]+)\s+(.+)$/);
       if (mm2) return { key: mm2[1], val: mm2[2] };
-
       return { key: part, val: "" };
     });
   }
@@ -783,25 +779,24 @@ function renderAnalyzeResult(r) {
   const seniorNote = personalizationItems.length
     ? `<div class="muted" style="margin-top:4px;">Note: chips show personalization delta, not keyword matches.</div>`
     : "";
+
   const personalizationHtml = personalizationItems.length
     ? `<div class="analyze-section">
          <div><strong>Personalization</strong></div>
          <div class="analyze-chips">
            ${personalizationItems.map(it => {
-      const k = escapeHtml(it.key);
-      const vRaw = String(it.val ?? "");
-      const v = escapeHtml(vRaw);
-
-      const n = Number(vRaw);
-      const icon = Number.isFinite(n) ? (n > 0 ? "✔" : (n < 0 ? "✖" : "●")) : "●";
-      const iconCls = Number.isFinite(n) ? (n > 0 ? "chip-pos" : (n < 0 ? "chip-neg" : "chip-zero")) : "chip-zero";
-
-      return `<span class="chip ${iconCls}">
-    <span class="chip-icon" aria-hidden="true">${icon}</span>
-    <span class="chip-key">${k}</span>
-    ${vRaw !== "" ? `<span class="chip-val"><strong>${v}</strong></span>` : ""}
-  </span>`;
-    }).join("")}
+             const k = escapeHtml(it.key);
+             const vRaw = String(it.val ?? "");
+             const v = escapeHtml(vRaw);
+             const n = Number(vRaw);
+             const icon = Number.isFinite(n) ? (n > 0 ? "✔" : (n < 0 ? "✖" : "●")) : "●";
+             const iconCls = Number.isFinite(n) ? (n > 0 ? "chip-pos" : (n < 0 ? "chip-neg" : "chip-zero")) : "chip-zero";
+             return `<span class="chip ${iconCls}">
+               <span class="chip-icon" aria-hidden="true">${icon}</span>
+               <span class="chip-key">${k}</span>
+               ${vRaw !== "" ? `<span class="chip-val"><strong>${v}</strong></span>` : ""}
+             </span>`;
+           }).join("")}
          </div>
          ${seniorNote}
        </div>`
@@ -810,24 +805,11 @@ function renderAnalyzeResult(r) {
   const scoreNum = Number(r.score);
   const cls = scoreNum >= 70 ? "score-high" : (scoreNum >= 40 ? "score-mid" : "score-low");
   const scoreLabel = scoreNum >= 70 ? "GOOD" : (scoreNum >= 40 ? "MAYBE" : "BAD");
+
   const textHash = String(r.text_hash || "");
-  const flagsCount = Array.isArray(r.red_flags) ? r.red_flags.length : 0;
+  const flagsCount = flags.length;
 
-  const headerHtml = `
-  <div class="analyze-header">
-    <div class="analyze-header-left">
-      <div class="analyze-score-line">
-        <span class="score-badge ${cls}">${escapeHtml(String(r.score ?? ""))}</span>
-        <span class="score-tag ${cls}">${escapeHtml(scoreLabel)}</span>
-      </div>
-      ${textHash ? `<div class="muted analyze-hash">hash: ${escapeHtml(textHash.slice(0, 10))}…</div>` : ""}
-    </div>
-    <div class="analyze-header-right">
-      <span class="muted">flags: <strong>${flagsCount}</strong></span>
-    </div>
-  </div>
-`;
-
+  // confidence hint
   let confidenceHint = "";
   if (hasShortText) {
     confidenceHint = `<div class="hint-warn">Short description — confidence reduced</div>`;
@@ -870,44 +852,105 @@ function renderAnalyzeResult(r) {
     else if (scoreNum >= 40) whyLine = "Partially relevant, needs review";
     else whyLine = "Low match to profile";
   }
-  const whyHtml = whyLine ? `<div class="score-why muted">${escapeHtml(whyLine)}</div>` : "";
 
+  // -------- Readability: Summary + Sections --------
+
+  // 1) Summary: score + why (1 строка) + badges
+  const firstReasonLine = (reasonText.split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0] || "");
+  const scoreWhy = whyLine ? String(whyLine) : firstReasonLine;
+  const scoreWhyShort = scoreWhy.length > 140 ? (scoreWhy.slice(0, 137) + "…") : scoreWhy;
+
+  // badges: cache (если есть) + text changed (если можем понять)
+  let cacheBadge = "";
+  const cacheHit =
+    (r && (r.cache_hit === true || r.cacheHit === true)) ||
+    (r.meta && (r.meta.cache_hit === true || r.meta.cacheHit === true));
+  const cacheMiss =
+    (r && (r.cache_hit === false || r.cacheHit === false)) ||
+    (r.meta && (r.meta.cache_hit === false || r.meta.cacheHit === false));
+  if (cacheHit) cacheBadge = `<span class="badge">Cache: hit</span>`;
+  else if (cacheMiss) cacheBadge = `<span class="badge">Cache: miss</span>`;
+
+  // попытка определить changed: compare last analyzeTextHash vs result hash (если совпадает по смыслу)
+  let changedBadge = "";
+  const resTextOnlyHash = String(r.text_only_hash || r.textOnlyHash || "");
+  const resHashForCompare = resTextOnlyHash || textHash; // fallback
+  const lastHash = uiState && uiState.analyzeTextHash ? String(uiState.analyzeTextHash) : "";
+  if (lastHash && resHashForCompare) {
+    const same = lastHash === resHashForCompare;
+    changedBadge = `<span class="badge ${same ? "" : "badge-warn"}">Text changed: ${same ? "no" : "yes"}</span>`;
+  }
+
+  const summaryHtml = `
+    <div class="analyze-summary">
+      <div class="analyze-summary-left">
+        <div class="analyze-score-line">
+          <span class="score-badge ${cls}">${escapeHtml(String(r.score ?? ""))}</span>
+          <span class="score-tag ${cls}">${escapeHtml(scoreLabel)}</span>
+        </div>
+        ${scoreWhyShort ? `<div class="score-why muted">${escapeHtml(scoreWhyShort)}</div>` : ""}
+        <div class="analyze-badges">
+          ${cacheBadge}
+          ${changedBadge}
+        </div>
+      </div>
+      <div class="analyze-summary-right">
+        <span class="muted">flags: <strong>${flagsCount}</strong></span>
+        ${textHash ? `<div class="muted analyze-hash">hash: ${escapeHtml(textHash.slice(0, 10))}…</div>` : ""}
+      </div>
+    </div>
+  `;
+
+  // 2) Sections: Fit summary (первые 2–4 строки reason) + Concerns (red_flags)
+  const reasonLines = reasonText
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  const fitLines = reasonLines.slice(0, 4);
+  const fitHtml = fitLines.length
+    ? `<ul class="analyze-bullets">${fitLines.map(s => `<li>${escapeHtml(s)}</li>`).join("")}</ul>`
+    : `<div class="muted">No reason provided</div>`;
+
+  const sectionsHtml = `
+    <div class="analyze-sections">
+      <div class="analyze-section">
+        <div class="detail-field"><strong>Fit summary</strong></div>
+        ${fitHtml}
+      </div>
+
+      <div class="analyze-section">
+        <div class="detail-field"><strong>Concerns / risks</strong></div>
+        ${flagsHtml}
+      </div>
+    </div>
+  `;
+
+  // 3) Details: Reason + Debug (по умолчанию свернуто)
   const detailsOpen = false;
   const debugText = r.debug ? String(r.debug) : "";
   const hasDebug = Boolean(debugText);
 
   const detailsHtml = `
-  <div class="analyze-section">
-    <button class="btn btn-small" id="toggleAnalyzeDetails" type="button">
-      ${detailsOpen ? "Hide details" : "Show details"}
-    </button>
-
-    <div id="analyzeDetailsBody" class="${detailsOpen ? "" : "hidden"}" style="margin-top:8px;">
-      <div><strong>Reason</strong></div>
-      <pre class="detail-reason">${escapeHtml(reasonText)}</pre>
-
-      ${hasDebug ? `
-        <div style="margin-top:10px;"><strong>Debug</strong></div>
-        <pre class="detail-reason">${escapeHtml(debugText)}</pre>
-      ` : ""}
+    <div class="analyze-section">
+      <button class="btn btn-small" id="toggleAnalyzeDetails" type="button">${detailsOpen ? "Hide details" : "Show details"}</button>
+      <div id="analyzeDetailsBody" class="${detailsOpen ? "" : "hidden"}" style="margin-top:8px;">
+        <div><strong>Reason</strong></div>
+        <pre class="detail-reason">${escapeHtml(reasonText)}</pre>
+        ${hasDebug ? `<div style="margin-top:10px;"><strong>Debug</strong></div><pre class="detail-debug">${escapeHtml(debugText)}</pre>` : ""}
+      </div>
     </div>
-  </div>
-`;
+  `;
 
   if (resultEl) {
     resultEl.innerHTML = `
       <div class="analyze-card">
         ${shortTextHint}
-        ${headerHtml}
+        ${summaryHtml}
         ${confidenceHint}
-        ${whyHtml}
         ${personalizationHtml}
+        ${sectionsHtml}
         ${detailsHtml}
-
-        <div class="analyze-section">
-          <div class="detail-field"><strong>Red flags</strong></div>
-          ${flagsHtml}
-        </div>
       </div>
     `;
 
