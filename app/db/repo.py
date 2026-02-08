@@ -1,5 +1,7 @@
 import json
 import hashlib
+import re
+import asyncio
 from datetime import datetime, timedelta
 from difflib import unified_diff
 from sqlalchemy import select, update, or_, and_
@@ -16,6 +18,10 @@ from app.db.models import (
     VacancyEvent,
     VacancyState,
 )
+from app.services.openai_analyze import analyze_with_ai
+from app.services.personalize import personalize_response
+from app.services.analysis_postprocess import postprocess_analysis
+
 
 def make_diff(prev_text: str, new_text: str, max_lines: int = 20) -> dict:
     prev_text = prev_text or ""
@@ -34,7 +40,88 @@ def make_diff(prev_text: str, new_text: str, max_lines: int = 20) -> dict:
     preview = "\n".join(diff[:max_lines])
 
     ratio = (added + removed) / max(len(prev), 1)
-    return {"preview": preview, "stats": {"added": added, "removed": removed, "ratio": round(ratio, 3)}}
+    return {
+        "preview": preview,
+        "stats": {"added": added, "removed": removed, "ratio": round(ratio, 3)},
+    }
+
+
+async def analyze_text_local(session: AsyncSession, text: str) -> dict:
+    """Полный пайплайн анализа (LLM → personalize → postprocess) для использования в track."""
+    profile_model = await get_or_create_profile(session)
+    profile = profile_model_to_dict(profile_model) if profile_model else {}
+
+    loop = asyncio.get_running_loop()
+    raw = await loop.run_in_executor(None, analyze_with_ai, text)
+
+    personalized = await personalize_response(session, text, raw)
+    base_result = {
+        "score": personalized.get("score"),
+        "reason": personalized.get("reason", ""),
+        "red_flags": personalized.get("red_flags", []),
+    }
+    result = postprocess_analysis(base_result, text, profile=profile)
+    return result
+
+
+def _flags_set(x: dict) -> set:
+    flags = x.get("red_flags") or []
+    out = set()
+    for f in flags:
+        if isinstance(f, str):
+            out.add(f)
+        elif isinstance(f, dict):
+            code = f.get("code") or f.get("label") or ""
+            if code:
+                out.add(str(code))
+    return out
+
+
+def _parse_personalization(reason: str) -> dict:
+    m = re.search(r"personalization\s*:\s*([^\n\r]+)", reason or "", flags=re.I)
+    if not m:
+        return {}
+    parts = re.split(r"[;,|]", m.group(1))
+    res: dict = {}
+    for p in parts:
+        p = p.strip()
+        if not p:
+            continue
+        mm = re.match(r"^([a-zA-Z_]+)\s*([+-]?\d+)\b", p)
+        if not mm:
+            mm = re.match(r"^([a-zA-Z_]+)([+-]?\d+)\b", p)
+        if mm:
+            k = mm.group(1)
+            v = int(mm.group(2))
+            res[k] = v
+    return res
+
+
+def compute_impact(old_a: dict, new_a: dict) -> dict:
+    old_score = int(old_a.get("score") or 0)
+    new_score = int(new_a.get("score") or 0)
+
+    old_flags = _flags_set(old_a)
+    new_flags = _flags_set(new_a)
+
+    old_p = _parse_personalization(str(old_a.get("reason") or ""))
+    new_p = _parse_personalization(str(new_a.get("reason") or ""))
+
+    keys = set(old_p.keys()) | set(new_p.keys())
+    p_delta = {
+        k: new_p.get(k, 0) - old_p.get(k, 0)
+        for k in keys
+        if (new_p.get(k, 0) - old_p.get(k, 0)) != 0
+    }
+
+    return {
+        "score_delta": new_score - old_score,
+        "red_flags": {
+            "added": sorted(list(new_flags - old_flags)),
+            "removed": sorted(list(old_flags - new_flags)),
+        },
+        "personalization_delta": p_delta,
+    }
 
 
 VACANCY_ATTRS = {
@@ -343,6 +430,8 @@ async def add_tracked_version(
     text_only_hash: str,
     diff_preview: str | None = None,
     diff_stats: dict | None = None,
+    analysis_snapshot: dict | None = None,
+    impact: dict | None = None,
 ) -> TrackedVacancyVersion:
     v = TrackedVacancyVersion(
         vacancy_id=vacancy_id,
@@ -350,6 +439,8 @@ async def add_tracked_version(
         text_only_hash=text_only_hash,
         diff_preview=diff_preview,
         diff_stats=diff_stats,
+        analysis_snapshot=analysis_snapshot,
+        impact=impact,
     )
     session.add(v)
     await session.commit()
@@ -404,16 +495,34 @@ async def get_track_updates_with_versions(
         changed = False
         changed_at: datetime | None = None
         diff_preview: str | None = None
+        diff_stats: dict | None = None
+        impact: dict | None = None
 
         if last is None:
             new_v = await add_tracked_version(
-                session, vac.id, current_text, current_hash,
+                session,
+                vac.id,
+                current_text,
+                current_hash,
                 diff_preview=None,
                 diff_stats=None,
+                analysis_snapshot=None,
+                impact=None,
             )
             changed_at = new_v.created_at
         elif current_hash != last.text_only_hash:
             d = make_diff(last.text, current_text, max_lines=20)
+
+            # old_analysis: из last.analysis_snapshot или считаем и сохраняем в last
+            old_a = last.analysis_snapshot
+            if old_a is None:
+                old_a = await analyze_text_local(session, last.text)
+                last.analysis_snapshot = old_a
+                await session.commit()
+
+            new_a = await analyze_text_local(session, current_text)
+            imp = compute_impact(old_a, new_a)
+
             new_v = await add_tracked_version(
                 session,
                 vac.id,
@@ -421,10 +530,14 @@ async def get_track_updates_with_versions(
                 current_hash,
                 diff_preview=d["preview"] or None,
                 diff_stats=d["stats"],
+                analysis_snapshot=new_a,
+                impact=imp,
             )
             changed = True
             changed_at = new_v.created_at
             diff_preview = new_v.diff_preview
+            diff_stats = new_v.diff_stats
+            impact = new_v.impact
 
         item = {
             "vacancy_id": vac.id,
@@ -433,6 +546,8 @@ async def get_track_updates_with_versions(
             "text_only_hash": current_hash,
             "changed_at": changed_at.isoformat() if changed_at else None,
             "diff_preview": diff_preview,
+            "diff_stats": diff_stats,
+            "impact": impact,
             "title": vac.title,
             "at": changed_at.isoformat() if changed_at else None,
             "type": "changed" if changed else "unchanged",

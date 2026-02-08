@@ -161,3 +161,5 @@ class TrackedVacancyVersion(Base):
     text: Mapped[str] = mapped_column(Text, nullable=False)
     diff_preview: Mapped[str | None] = mapped_column(Text, nullable=True)
     diff_stats: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    analysis_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    impact: Mapped[dict | None] = mapped_column(JSON, nullable=True)
