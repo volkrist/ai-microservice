@@ -380,6 +380,58 @@ h2 {
   font-size: 13px;
 }
 
+.updates-list .update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.updates-list .update-row>div:first-child {
+  min-width: 4rem;
+}
+
+.update-title {
+  margin-left: 10px;
+  font-weight: 600;
+}
+
+.update-meta {
+  margin-left: 10px;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.update-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #9fb0c3;
+}
+
+.pill-warn {
+  background: rgba(231, 76, 60, 0.2);
+  border-color: rgba(231, 76, 60, 0.4);
+  color: #f85149;
+}
+
 .analyze-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -600,19 +652,21 @@ h2 {
   }
 }
 
-/* Dark theme fix: remove "paper white" blocks */
+/* Dark theme fix: readable hint/why blocks */
 .hint-ok,
 .hint-warn,
 .score-why {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #eaf2ff;
+  color: #e6edf3;
 }
 
-.hint-ok *,
-.hint-warn *,
-.score-why * {
-  color: inherit;
+.hint-ok,
+.hint-warn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.score-why {
+  background: transparent;
 }
 
 /* Chips */

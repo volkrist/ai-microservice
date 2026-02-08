@@ -460,38 +460,91 @@ async function onSearch() {
 }
 
 function renderUpdates(items) {
-  const root = $("updatesList");
-  if (!root) return;
-  root.innerHTML = "";
+  const el = $("updatesList");
+  if (!el) return;
 
-  if (!items || !items.length) {
-    root.innerHTML = `<div class="muted">No updates</div>`;
+  const rows = (items || []).map(it => {
+    const title = (it.title || "").trim();
+    const titleHtml = title
+      ? `<span class="update-title">${escapeHtml(title)}</span>`
+      : `<span class="update-title muted">(no title)</span>`;
+    const when = it.changed_at || it.at || "";
+    const whenHtml = when
+      ? `<span class="update-meta muted">${escapeHtml(formatDate(when))}</span>`
+      : "";
+    const pillHtml = it.changed
+      ? `<span class="pill pill-warn">changed</span>`
+      : `<span class="pill">no</span>`;
+    return `<div class="update-row">
+  <div class="update-left">
+    <span class="update-id">#${escapeHtml(String(it.vacancy_id))}</span>
+    ${titleHtml}
+    ${whenHtml}
+  </div>
+  <div class="update-right">
+    ${pillHtml}
+    <button type="button" class="btn btn-small" data-open="${escapeHtml(String(it.vacancy_id))}">Open Details</button>
+  </div>
+</div>`;
+  }).join("");
+
+  el.innerHTML = rows || `<div class="muted">No updates</div>`;
+
+  el.querySelectorAll("button[data-open]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-open");
+      if (id) openDetailsById(Number(id));
+    });
+  });
+}
+
+async function openDetailsById(vacancyId) {
+  const v = searchResults.find(r => String(r.id) === String(vacancyId));
+  if (v) {
+    switchTab("details");
+    openDetailsTab(v, { setActive: false });
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".tab-section").forEach(s => s.classList.remove("active"));
+    const detailsBtn = document.querySelector('[data-tab="tab-details"]');
+    const detailsSection = $("tab-details");
+    if (detailsBtn) detailsBtn.classList.add("active");
+    if (detailsSection) detailsSection.classList.add("active");
     return;
   }
+  try {
+    const res = await fetch(`${API_V1}/vacancies/${vacancyId}`);
+    if (!res.ok) {
+      if (res.status === 404) {
+        showError("trackError", "Vacancy not found");
+      } else {
+        showError("trackError", "Failed to load vacancy details");
+      }
+      return;
+    }
+    const data = await res.json();
+    switchTab("details");
+    openDetailsTab(data, { setActive: false });
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".tab-section").forEach(s => s.classList.remove("active"));
+    const detailsBtn = document.querySelector('[data-tab="tab-details"]');
+    const detailsSection = $("tab-details");
+    if (detailsBtn) detailsBtn.classList.add("active");
+    if (detailsSection) detailsSection.classList.add("active");
+  } catch {
+    showError("trackError", "Failed to load vacancy details");
+  }
+}
 
-  items.forEach(u => {
-    const kind = (u.kind || u.type || u.status || "").toLowerCase();
-    const isNew = kind === "new";
-    const badge = isNew
-      ? `<span class="badge badge-new">new</span>`
-      : `<span class="badge badge-changed">changed</span>`;
-    const diff = u.diff_summary || u.diff ||
-      (Array.isArray(u.changed_fields) ? u.changed_fields.join(", ") : "");
-    const title = u.title || (u.vacancy && u.vacancy.title) || `Vacancy #${u.vacancy_id || u.id || ""}`;
-    const at = u.at || u.updated_at || u.created_at || u.timestamp || "";
+async function loadUpdates() {
+  const res = await fetch(`${API_V1}/track/updates`);
+  if (!res.ok) throw new Error(`Updates failed: ${res.status}`);
+  const data = await res.json();
 
-    const div = document.createElement("div");
-    div.className = "update-item";
-    div.innerHTML = `
-      <div class="update-meta">
-        ${badge}
-        <strong>${escapeHtml(title)}</strong>
-        <span class="muted">${escapeHtml(formatDate(at))}</span>
-      </div>
-      ${diff ? `<div class="update-diff">${escapeHtml(String(diff))}</div>` : ""}
-    `;
-    root.appendChild(div);
-  });
+  const changedOnly = $("updatesChangedOnly")?.checked;
+  const raw = data?.items ?? [];
+  const items = changedOnly ? raw.filter(x => x.changed) : raw;
+
+  renderUpdates(items);
 }
 
 async function refreshUpdates() {
@@ -499,14 +552,7 @@ async function refreshUpdates() {
   try {
     showError("trackError", "");
     setButtonLoading(refreshBtn, true);
-    const since = ($("sinceInput") && $("sinceInput").value || "").trim();
-    patchState({ updatesSince: since });
-    const url = since
-      ? `${API_V1}/track/updates?since=${encodeURIComponent(since)}`
-      : `${API_V1}/track/updates`;
-    const data = await apiFetch(url, { method: "GET" });
-    const items = Array.isArray(data) ? data : (data?.items || data?.updates || []);
-    renderUpdates(items);
+    await loadUpdates();
   } catch (err) {
     showError("trackError", err.message);
   } finally {
@@ -734,6 +780,9 @@ function renderAnalyzeResult(r) {
     });
   }
 
+  const seniorNote = personalizationItems.length
+    ? `<div class="muted" style="margin-top:4px;">Note: chips show personalization delta, not keyword matches.</div>`
+    : "";
   const personalizationHtml = personalizationItems.length
     ? `<div class="analyze-section">
          <div><strong>Personalization</strong></div>
@@ -754,6 +803,7 @@ function renderAnalyzeResult(r) {
   </span>`;
     }).join("")}
          </div>
+         ${seniorNote}
        </div>`
     : "";
 
@@ -889,6 +939,12 @@ function stripInjectedAnalysis(text) {
     .trim();
 }
 
+function getCleanAnalyzeText() {
+  const ta = $("analyzeInput");
+  const raw = ta ? (ta.value || "") : "";
+  return stripInjectedAnalysis(raw);
+}
+
 async function analyzeViaApi(text) {
   const res = await fetch(`${API_V1}/analyze/text`, {
     method: "POST",
@@ -985,6 +1041,44 @@ function initAnalyze() {
       analyzeVacancyId: null,
     });
   });
+
+  const cleanBtn = $("analyzeCleanBtn");
+  if (cleanBtn) {
+    cleanBtn.addEventListener("click", () => {
+      const ta = $("analyzeInput");
+      if (!ta) return;
+
+      const cleaned = getCleanAnalyzeText();
+      if (ta.value !== cleaned) ta.value = cleaned;
+
+      uiState.analyzeText = cleaned;
+      uiState.analyzeResult = null;
+      uiState.analyzeLastHash = null;
+      saveState?.();
+
+      renderAnalyzeResult(null);
+      updateAnalyzeButtonState();
+    });
+  }
+
+  const copyBtn = $("analyzeCopyBtn");
+  if (copyBtn) {
+    copyBtn.addEventListener("click", async () => {
+      const cleaned = getCleanAnalyzeText();
+      if (!cleaned.trim()) return;
+
+      try {
+        await navigator.clipboard.writeText(cleaned);
+      } catch {
+        const ta = $("analyzeInput");
+        if (ta) {
+          ta.focus();
+          ta.select();
+          document.execCommand("copy");
+        }
+      }
+    });
+  }
 
   const backBtn = $("analyzeBackBtn");
   if (backBtn) backBtn.addEventListener("click", () => switchTab("details"));
@@ -1127,9 +1221,6 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   if ($("analyzeFirstN") && uiState.analyzeFirstN != null) {
     $("analyzeFirstN").value = String(uiState.analyzeFirstN);
-  }
-  if ($("sinceInput") && uiState.updatesSince) {
-    $("sinceInput").value = uiState.updatesSince;
   }
 
   // Restore Analyze state (после инициализации вкладки)

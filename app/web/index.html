@@ -77,6 +77,8 @@
             <button type="button" id="analyzeBtn" class="btn">Analyze</button>
             <button type="button" id="analyzeClearBtn" class="btn btn-ghost secondary">Clear</button>
             <button type="button" id="analyzeBackBtn" class="btn secondary">Back to Details</button>
+            <button type="button" id="analyzeCleanBtn" class="btn btn-small">Clean text</button>
+            <button type="button" id="analyzeCopyBtn" class="btn btn-small">Copy cleaned</button>
           </div>
           <div id="analyzeHint" class="muted">
             Tip: You can copy "Score reason + Red flags" from Details, or paste full vacancy text.
@@ -94,8 +96,11 @@
     <section id="tab-track" class="panel tab-section hidden">
       <h2>Updates</h2>
       <div class="row form-row">
-        <input id="sinceInput" type="text" class="input" placeholder="since (optional, ISO datetime)" />
         <button type="button" id="refreshUpdatesBtn" class="btn" data-label="Refresh">Refresh</button>
+        <label>
+          <input type="checkbox" id="updatesChangedOnly" />
+          Changed only
+        </label>
       </div>
       <div id="trackError" class="error-block" style="display:none;"></div>
       <div id="updatesList" class="updates-list"></div>
