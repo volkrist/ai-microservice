@@ -849,3 +849,18 @@ h2 {
   max-height: 220px;
   white-space: pre-wrap;
 }
+
+.update-impact {
+  margin-top: 6px;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.impact-pos {
+  color: inherit;
+}
+
+.impact-neg {
+  color: inherit;
+}

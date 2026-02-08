@@ -484,6 +484,47 @@ function renderUpdates(items) {
       ? `<span class="update-meta muted">+${Number(ds.added ?? 0)} / -${Number(ds.removed ?? 0)} • ${Math.round(Number(ds.ratio ?? 0) * 100)}%</span>`
       : "";
 
+    // --- impact mini (score / flags / personalization) ---
+    const imp = it.impact || null;
+
+    let impactScoreHtml = "";
+    let impactFlagsHtml = "";
+    let impactPersHtml = "";
+
+    if (it.changed && imp && typeof imp === "object") {
+      const sd = Number(imp.score_delta ?? 0);
+      if (Number.isFinite(sd) && sd !== 0) {
+        impactScoreHtml = `<span class="update-meta ${sd > 0 ? "impact-pos" : "impact-neg"}">score ${sd > 0 ? "↑" : "↓"}${Math.abs(sd)}</span>`;
+      }
+
+      const rf = imp.red_flags || {};
+      const added = Array.isArray(rf.added) ? rf.added.length : 0;
+      const removed = Array.isArray(rf.removed) ? rf.removed.length : 0;
+
+      if (added) impactFlagsHtml += `<span class="update-meta impact-neg">+${added} flag</span>`;
+      if (removed) impactFlagsHtml += `<span class="update-meta impact-pos">-${removed} flag</span>`;
+
+      const pd = imp.personalization_delta || {};
+      if (pd && typeof pd === "object") {
+        const arr = Object.entries(pd)
+          .map(([k, v]) => [String(k), Number(v)])
+          .filter(([, v]) => Number.isFinite(v) && v !== 0)
+          .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+          .slice(0, 2);
+
+        if (arr.length) {
+          impactPersHtml = arr.map(([k, v]) => {
+            const up = v > 0;
+            return `<span class="update-meta ${up ? "impact-pos" : "impact-neg"}">${escapeHtml(k)} ${up ? "↑" : "↓"}${Math.abs(v)}</span>`;
+          }).join("");
+        }
+      }
+    }
+
+    const impactMini = (impactScoreHtml || impactFlagsHtml || impactPersHtml)
+      ? `<div class="update-impact">${impactScoreHtml}${impactFlagsHtml}${impactPersHtml}</div>`
+      : "";
+
     // --- diff preview toggle (only when changed + preview exists) ---
     const hasPreview = it.changed && it.diff_preview && String(it.diff_preview).trim().length > 0;
     const vid = String(it.vacancy_id);
@@ -503,6 +544,7 @@ function renderUpdates(items) {
           ${titleHtml}
           ${whenHtml}
           ${diffMini}
+          ${impactMini}
         </div>
         <div class="update-right">
           ${pillHtml}
