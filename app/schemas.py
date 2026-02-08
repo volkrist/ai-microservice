@@ -110,10 +110,11 @@ class AnalyzeTextResponse(BaseModel):
 # --- Track v1 ---
 class TrackUpdateItem(BaseModel):
     vacancy_id: int
-    type: str  # new / changed / closed
-    created_at: str | None
-    diff_summary: str | None
-    vacancy: dict[str, Any]
+    changed: bool
+    prev_text_only_hash: str | None = None
+    text_only_hash: str
+    changed_at: str | None = None
+    diff_preview: str | None = None
 
 
 class TrackUpdatesResponse(BaseModel):

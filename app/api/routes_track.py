@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import get_db
-from app.db.repo import get_updates_for_tracked, analysis_cache_key_raw
+from app.db.repo import get_track_updates_with_versions, analysis_cache_key_raw
 from app.db.models import Vacancy, UserState
 
 router = APIRouter()
@@ -18,18 +18,8 @@ def _get_openai_model() -> str:
 
 @router.get("/track/updates")
 async def track_updates(since: str | None = None, db: AsyncSession = Depends(get_db)):
-    events = await get_updates_for_tracked(db, since)
-    return {
-        "items": [
-            {
-                "vacancy_id": e.vacancy_id,
-                "type": e.type,
-                "created_at": e.created_at.isoformat(),
-                "diff_summary": e.diff_summary,
-            }
-            for e in events
-        ]
-    }
+    items = await get_track_updates_with_versions(db, since)
+    return {"items": items}
 
 
 @router.get("/track/active")

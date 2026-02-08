@@ -9,6 +9,7 @@ from app.db.models import (
     AnalysisCache,
     JobAnalysis,
     Profile,
+    TrackedVacancyVersion,
     Vacancy,
     UserState,
     VacancyEvent,
@@ -301,6 +302,38 @@ async def save_analysis_cache(
     return row
 
 
+async def get_last_tracked_version(
+    session: AsyncSession, vacancy_id: int
+) -> TrackedVacancyVersion | None:
+    q = (
+        select(TrackedVacancyVersion)
+        .where(TrackedVacancyVersion.vacancy_id == vacancy_id)
+        .order_by(TrackedVacancyVersion.id.desc())
+        .limit(1)
+    )
+    res = await session.execute(q)
+    return res.scalars().first()
+
+
+async def add_tracked_version(
+    session: AsyncSession,
+    vacancy_id: int,
+    text: str,
+    text_only_hash: str,
+    diff_preview: str | None = None,
+) -> TrackedVacancyVersion:
+    v = TrackedVacancyVersion(
+        vacancy_id=vacancy_id,
+        text=text,
+        text_only_hash=text_only_hash,
+        diff_preview=diff_preview,
+    )
+    session.add(v)
+    await session.commit()
+    await session.refresh(v)
+    return v
+
+
 async def get_updates_for_tracked(
     session: AsyncSession, since_iso: str | None
 ) -> list[VacancyEvent]:
@@ -316,6 +349,70 @@ async def get_updates_for_tracked(
     q = q.order_by(VacancyEvent.created_at.desc()).limit(200)
     res = await session.execute(q)
     return list(res.scalars().all())
+
+
+async def get_track_updates_with_versions(
+    session: AsyncSession, since_iso: str | None
+) -> list[dict]:
+    """
+    Для каждой tracked-вакансии: текущий text_only_hash, сравнение с последней версией.
+    При отличии hash создаётся новая запись в tracked_vacancy_versions, changed=True.
+    Возвращает список dict с полями: vacancy_id, changed, prev_text_only_hash,
+    text_only_hash, changed_at, diff_preview.
+    """
+    q = (
+        select(Vacancy, UserState)
+        .join(UserState, UserState.vacancy_id == Vacancy.id)
+        .where(UserState.tracked == True)  # noqa: E712
+    )
+    res = await session.execute(q)
+    rows = res.all()
+    since = None
+    if since_iso:
+        since = datetime.fromisoformat(since_iso.replace("Z", "+00:00"))
+
+    out: list[dict] = []
+    for vac, _state in rows:
+        current_text = (vac.text or "").strip()
+        current_hash = sha256_text(current_text)
+
+        last = await get_last_tracked_version(session, vac.id)
+        prev_hash = last.text_only_hash if last else None
+        changed = False
+        changed_at: datetime | None = None
+        diff_preview: str | None = None
+
+        if last is None:
+            new_v = await add_tracked_version(
+                session, vac.id, current_text, current_hash, diff_preview=None
+            )
+            changed_at = new_v.created_at
+        elif current_hash != last.text_only_hash:
+            new_v = await add_tracked_version(
+                session, vac.id, current_text, current_hash, diff_preview=None
+            )
+            changed = True
+            changed_at = new_v.created_at
+            diff_preview = new_v.diff_preview
+
+        item = {
+            "vacancy_id": vac.id,
+            "changed": changed,
+            "prev_text_only_hash": prev_hash,
+            "text_only_hash": current_hash,
+            "changed_at": changed_at.isoformat() if changed_at else None,
+            "diff_preview": diff_preview,
+            "title": vac.title,
+            "at": changed_at.isoformat() if changed_at else None,
+            "type": "changed" if changed else "unchanged",
+            "diff_summary": diff_preview,
+        }
+        if since is not None:
+            if changed_at is None or changed_at < since:
+                continue
+        out.append(item)
+
+    return out
 
 
 def _state_row_to_dict(row, score: int | None = None) -> dict:

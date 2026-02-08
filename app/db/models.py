@@ -145,3 +145,17 @@ class VacancyState(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=now_utc, onupdate=now_utc, index=True
     )
+
+
+class TrackedVacancyVersion(Base):
+    """Версии текста tracked-вакансий для детекции изменений по text_only_hash."""
+
+    __tablename__ = "tracked_vacancy_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    vacancy_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_utc, nullable=False)
+
+    text_only_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    diff_preview: Mapped[str | None] = mapped_column(Text, nullable=True)
