@@ -1,6 +1,7 @@
 import json
 import hashlib
 from datetime import datetime, timedelta
+from difflib import unified_diff
 from sqlalchemy import select, update, or_, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +16,26 @@ from app.db.models import (
     VacancyEvent,
     VacancyState,
 )
+
+def make_diff(prev_text: str, new_text: str, max_lines: int = 20) -> dict:
+    prev_text = prev_text or ""
+    new_text = new_text or ""
+
+    if not prev_text:
+        return {"preview": "", "stats": {"added": 0, "removed": 0, "ratio": 1.0}}
+
+    prev = prev_text.splitlines()
+    new = new_text.splitlines()
+
+    diff = list(unified_diff(prev, new, lineterm=""))
+    added = sum(1 for l in diff if l.startswith("+") and not l.startswith("+++"))
+    removed = sum(1 for l in diff if l.startswith("-") and not l.startswith("---"))
+
+    preview = "\n".join(diff[:max_lines])
+
+    ratio = (added + removed) / max(len(prev), 1)
+    return {"preview": preview, "stats": {"added": added, "removed": removed, "ratio": round(ratio, 3)}}
+
 
 VACANCY_ATTRS = {
     "source",
@@ -321,12 +342,14 @@ async def add_tracked_version(
     text: str,
     text_only_hash: str,
     diff_preview: str | None = None,
+    diff_stats: dict | None = None,
 ) -> TrackedVacancyVersion:
     v = TrackedVacancyVersion(
         vacancy_id=vacancy_id,
         text=text,
         text_only_hash=text_only_hash,
         diff_preview=diff_preview,
+        diff_stats=diff_stats,
     )
     session.add(v)
     await session.commit()
@@ -384,12 +407,20 @@ async def get_track_updates_with_versions(
 
         if last is None:
             new_v = await add_tracked_version(
-                session, vac.id, current_text, current_hash, diff_preview=None
+                session, vac.id, current_text, current_hash,
+                diff_preview=None,
+                diff_stats=None,
             )
             changed_at = new_v.created_at
         elif current_hash != last.text_only_hash:
+            d = make_diff(last.text, current_text, max_lines=20)
             new_v = await add_tracked_version(
-                session, vac.id, current_text, current_hash, diff_preview=None
+                session,
+                vac.id,
+                current_text,
+                current_hash,
+                diff_preview=d["preview"] or None,
+                diff_stats=d["stats"],
             )
             changed = True
             changed_at = new_v.created_at
