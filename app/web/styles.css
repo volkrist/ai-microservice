@@ -581,6 +581,82 @@ h2 {
   margin-top: 12px;
 }
 
+.delta-box {
+  margin-top: 8px;
+}
+
+.delta-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+}
+
+.delta-bar {
+  position: relative;
+  height: 10px;
+  margin-top: 8px;
+}
+
+.delta-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.delta-marker {
+  position: absolute;
+  top: -4px;
+  width: 2px;
+  height: 18px;
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.delta-base {
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.delta-final {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.delta-legend {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.delta-factors {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.delta-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.delta-k {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 12px;
+}
+
+.delta-v {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 12px;
+}
+
+.delta-pos {
+}
+
+.delta-neg {
+}
+
 .analyze-bullets {
   margin: 8px 0 0 18px;
 }

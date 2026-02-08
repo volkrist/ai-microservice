@@ -686,7 +686,7 @@ async function updateAnalyzeButtonState() {
   const ta = $("analyzeInput");
   if (!btn || !ta) return;
 
-  const current = stripInjectedAnalysis(ta.value || "");
+  const current = (ta.value || "");
   const hasText = current.trim().length > 0;
 
   if (!hasText) {
@@ -699,7 +699,9 @@ async function updateAnalyzeButtonState() {
 
   if (seq !== analyzeHashSeq) return;
 
-  const isSame = uiState.analyzeLastHash && currentHash === uiState.analyzeLastHash;
+  // не блокировать кнопку из-за текста результата (Fit summary / Personalization)
+  const isResultText = current.includes("Fit summary") || current.includes("Personalization");
+  const isSame = uiState.analyzeLastHash && currentHash === uiState.analyzeLastHash && !isResultText;
 
   btn.disabled = !!isSame || !!uiState.analyzeInFlight;
 }
@@ -743,14 +745,14 @@ function renderAnalyzeResult(r) {
   const flagsHtml = flags.length
     ? `<ul class="analyze-bullets">
         ${flags.map(f => {
-          const label = (f && f.label) || (typeof f === "string" ? f : "");
-          const code = (f && f.code) || "";
-          const ev = (f && f.evidence) || "";
-          return `<li>
+      const label = (f && f.label) || (typeof f === "string" ? f : "");
+      const code = (f && f.code) || "";
+      const ev = (f && f.evidence) || "";
+      return `<li>
             <div><strong>${escapeHtml(label)}</strong>${code ? ` <span class="muted">(${escapeHtml(code)})</span>` : ""}</div>
             ${ev ? `<div class="muted">${escapeHtml(ev)}</div>` : ""}
           </li>`;
-        }).join("")}
+    }).join("")}
       </ul>`
     : `<div class="muted">No red flags</div>`;
 
@@ -776,6 +778,74 @@ function renderAnalyzeResult(r) {
     });
   }
 
+  // --- Delta viz (base -> deltas -> final) ---
+  function clamp01to100(x) {
+    const n = Number(x);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(100, n));
+  }
+
+  // нормализуем deltas из personalizationItems
+  const deltas = (personalizationItems || []).map(it => {
+    const key = String(it.key || "").trim();
+    const vRaw = String(it.val ?? "").trim();
+    const n = Number(vRaw);
+    return {
+      key,
+      raw: vRaw,
+      n: Number.isFinite(n) ? n : 0,
+      isNum: Number.isFinite(n),
+    };
+  });
+
+  const totalDelta = deltas.reduce((acc, d) => acc + (d.isNum ? d.n : 0), 0);
+  const finalScore = Number(r.score);
+  const baseScore = clamp01to100((Number.isFinite(finalScore) ? finalScore : 0) - totalDelta);
+
+  // сортировка факторов по влиянию (|delta|), показываем только != 0
+  const factorsSorted = deltas
+    .filter(d => d.isNum && d.n !== 0)
+    .sort((a, b) => Math.abs(b.n) - Math.abs(a.n));
+
+  // визуальная шкала: base -> final (проценты)
+  const basePct = clamp01to100(baseScore);
+  const finalPct = clamp01to100(Number.isFinite(finalScore) ? finalScore : 0);
+
+  const deltaSummaryLine = factorsSorted.length
+    ? factorsSorted.map(d => `${d.key} ${d.n > 0 ? "+" : ""}${d.n}`).join(", ")
+    : "no delta";
+
+  const deltaBarHtml = `
+    <div class="analyze-section delta-box">
+      <div class="delta-head">
+        <strong>Delta</strong>
+        <span class="muted">base ${Math.round(baseScore)} → final ${escapeHtml(String(r.score ?? ""))}</span>
+      </div>
+
+      <div class="delta-bar" title="${escapeHtml(deltaSummaryLine)}">
+        <div class="delta-track"></div>
+        <div class="delta-marker delta-base" style="left:${basePct}%"></div>
+        <div class="delta-marker delta-final" style="left:${finalPct}%"></div>
+      </div>
+
+      <div class="delta-legend muted">
+        <span>base</span>
+        <span>final</span>
+      </div>
+
+      ${factorsSorted.length ? `
+        <div class="delta-factors">
+          ${factorsSorted.map(d => `
+            <div class="delta-row">
+              <span class="delta-k">${escapeHtml(d.key)}</span>
+              <span class="delta-v ${d.n > 0 ? "delta-pos" : "delta-neg"}">${escapeHtml((d.n > 0 ? "+" : "") + String(d.n))}</span>
+            </div>
+          `).join("")}
+        </div>
+      ` : `<div class="muted" style="margin-top:6px;">No personalization delta</div>`}
+    </div>
+  `;
+
   const seniorNote = personalizationItems.length
     ? `<div class="muted" style="margin-top:4px;">Note: chips show personalization delta, not keyword matches.</div>`
     : "";
@@ -785,18 +855,18 @@ function renderAnalyzeResult(r) {
          <div><strong>Personalization</strong></div>
          <div class="analyze-chips">
            ${personalizationItems.map(it => {
-             const k = escapeHtml(it.key);
-             const vRaw = String(it.val ?? "");
-             const v = escapeHtml(vRaw);
-             const n = Number(vRaw);
-             const icon = Number.isFinite(n) ? (n > 0 ? "✔" : (n < 0 ? "✖" : "●")) : "●";
-             const iconCls = Number.isFinite(n) ? (n > 0 ? "chip-pos" : (n < 0 ? "chip-neg" : "chip-zero")) : "chip-zero";
-             return `<span class="chip ${iconCls}">
+      const k = escapeHtml(it.key);
+      const vRaw = String(it.val ?? "");
+      const v = escapeHtml(vRaw);
+      const n = Number(vRaw);
+      const icon = Number.isFinite(n) ? (n > 0 ? "✔" : (n < 0 ? "✖" : "●")) : "●";
+      const iconCls = Number.isFinite(n) ? (n > 0 ? "chip-pos" : (n < 0 ? "chip-neg" : "chip-zero")) : "chip-zero";
+      return `<span class="chip ${iconCls}">
                <span class="chip-icon" aria-hidden="true">${icon}</span>
                <span class="chip-key">${k}</span>
                ${vRaw !== "" ? `<span class="chip-val"><strong>${v}</strong></span>` : ""}
              </span>`;
-           }).join("")}
+    }).join("")}
          </div>
          ${seniorNote}
        </div>`
@@ -948,6 +1018,7 @@ function renderAnalyzeResult(r) {
         ${shortTextHint}
         ${summaryHtml}
         ${confidenceHint}
+        ${deltaBarHtml}
         ${personalizationHtml}
         ${sectionsHtml}
         ${detailsHtml}
@@ -1014,6 +1085,8 @@ function initAnalyze() {
     ta.addEventListener("input", () => {
       uiState.analyzeResult = null;
       uiState.analyzeTextHash = null;
+      uiState.analyzeLastHash = null;
+      uiState.analyzeInFlight = false;
       saveState();
       renderAnalyzeResult(null);
       updateAnalyzeButtonState();
@@ -1028,7 +1101,7 @@ function initAnalyze() {
     $("analyzeError").textContent = "";
 
     const raw = ta ? ta.value : "";
-    const text = stripInjectedAnalysis(raw).trim();
+    const text = raw.trim();
     if (!text) {
       $("analyzeError").textContent = "Paste vacancy text first.";
       $("analyzeError").classList.remove("hidden");
@@ -1042,11 +1115,9 @@ function initAnalyze() {
 
     try {
       const r = await analyzeViaApi(text);
-      if (ta && ta.value !== text) {
-        ta.value = text;
-      }
+      // после анализа не трогаем textarea — только state и рендер
       uiState.analyzeResult = r;
-      uiState.analyzeTextHash = r.text_hash ?? null;
+      uiState.analyzeTextHash = (r.text_only_hash ?? r.text_hash) ?? null;
       uiState.analyzeLastHash = (r.text_only_hash ?? r.text_hash) ?? null;
       saveState();
       renderAnalyzeResult(r);
