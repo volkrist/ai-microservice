@@ -351,6 +351,25 @@ function hideDiffModal() {
   $("diffModalBackdrop")?.classList.remove("show");
 }
 
+async function copyDiffFromModal() {
+  const el = $("diffModalBody");
+  const text = el ? (el.textContent || "") : "";
+  if (!text) return;
+
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    document.body.removeChild(ta);
+  }
+}
+
 async function onHistoryViewDiff(versionId) {
   const v = await apiGetJson(`${API_V1}/track/version/${versionId}`);
   const diff = v.unified_diff || v.diff_unified || v.diff || v.diff_preview || "";
@@ -2355,6 +2374,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (uiState.detailsHistoryItems) renderDetailsHistoryList(uiState.detailsHistoryItems);
   });
   updateHistoryToggleBtn();
+  $("diffModalCopyBtn")?.addEventListener("click", () => copyDiffFromModal());
   $("diffModalCloseBtn")?.addEventListener("click", hideDiffModal);
   $("diffModalBackdrop")?.addEventListener("click", (e) => {
     if (e.target === $("diffModalBackdrop")) hideDiffModal();
