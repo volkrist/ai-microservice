@@ -31,6 +31,7 @@ let uiState = {
   analyzeLastAnalyzedVacancyId: null,
   updatesWindow: "24h",
   updatesPinned: [],
+  updatesGrouped: true,
   searchWindow: "24h",
   vacancyStates: [],
 };
@@ -211,6 +212,22 @@ function parseWhen(it) {
   const s = it.changed_at || it.at || "";
   const t = Date.parse(s);
   return Number.isFinite(t) ? t : 0;
+}
+
+/** Top "what changed": impact.top_personalization or first 1–2 lines of diff_preview */
+function getWhatChanged(it) {
+  let result = "";
+  const top = it.impact?.top_personalization;
+  if (top != null && String(top).trim()) result = String(top).trim();
+  else {
+    const diff = it.diff_preview;
+    if (diff && typeof diff === "string") {
+      const lines = String(diff).split(/\r?\n/).filter((l) => l.trim().length > 0).slice(0, 2);
+      result = lines.join(" ").trim();
+    }
+  }
+  const s = result.trim();
+  return s.length > 140 ? s.slice(0, 140) + "…" : s;
 }
 
 function isPinnedVacancy(id) {
@@ -996,6 +1013,11 @@ function renderUpdates(items) {
       (typeof df === "number") ? `flags ${fmtDelta(df)}` : ""
     ].filter(Boolean).join(" • ");
 
+    const whatChanged = it.changed ? getWhatChanged(it) : "";
+    const whatChangedHtml = whatChanged
+      ? `<div class="update-what-changed muted">${escapeHtml(whatChanged)}</div>`
+      : "";
+
     const pillHtml = it.changed
       ? `<span class="pill pill-warn">changed</span>`
       : `<span class="pill">base</span>`;
@@ -1011,6 +1033,7 @@ function renderUpdates(items) {
           ${titleHtml}
           ${whenHtml}
           ${extraText ? `<span class="update-meta muted">${escapeHtml(extraText)}</span>` : ""}
+          ${whatChangedHtml}
         </div>
         <div class="update-right">
           ${pillHtml}
@@ -1127,6 +1150,28 @@ async function loadUpdates() {
     const tb = parseWhen(b);
     return tb - ta;
   });
+
+  const grouped = $("updatesGrouped")?.checked ?? uiState.updatesGrouped;
+  patchState({ updatesGrouped: grouped });
+  if (grouped) {
+    const byId = new Map();
+    for (const it of filtered) {
+      const id = Number(it.vacancy_id);
+      if (!byId.has(id)) {
+        byId.set(id, it);
+        continue;
+      }
+      const a = parseWhen(byId.get(id));
+      const b = parseWhen(it);
+      if (b >= a) byId.set(id, it);
+    }
+    filtered = Array.from(byId.values());
+    filtered.sort((a, b) => {
+      const c = Number(!!b.changed) - Number(!!a.changed);
+      if (c !== 0) return c;
+      return parseWhen(b) - parseWhen(a);
+    });
+  }
 
   renderUpdates(filtered);
 }
@@ -2276,6 +2321,8 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("refreshUpdatesBtn")) $("refreshUpdatesBtn").addEventListener("click", refreshUpdates);
   $("updatesChangedOnly")?.addEventListener("change", refreshUpdates);
   $("updatesTrackedOnly")?.addEventListener("change", refreshUpdates);
+  $("updatesGrouped")?.addEventListener("change", refreshUpdates);
+  if ($("updatesGrouped")) $("updatesGrouped").checked = !!uiState.updatesGrouped;
   document.querySelectorAll("button[data-upw]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const w = btn.getAttribute("data-upw");
