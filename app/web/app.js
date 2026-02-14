@@ -205,27 +205,36 @@ function renderDetailsHistoryList(items) {
   }
 
   const rows = items.map((it) => {
+    const vid = Number(it.version_id);
     const when = it.created_at ? formatDate(it.created_at) : "";
     const changed = it.changed ? "changed" : "base";
-    const stats = it.diff_stats ? `+${it.diff_stats.added || 0} / -${it.diff_stats.removed || 0}` : "";
+
+    const added = it.diff_stats?.added ?? it.diff_stats?.plus ?? 0;
+    const removed = it.diff_stats?.removed ?? it.diff_stats?.minus ?? 0;
+    const stats = `+${added} / -${removed}`;
+
     const ds = it.impact?.delta_score;
     const df = it.impact?.delta_flags;
 
-    const extra = [
+    const extraText = [
+      `#${vid}`,
+      when,
       changed,
       stats,
       (typeof ds === "number") ? `score ${ds > 0 ? "+" + ds : ds}` : "",
       (typeof df === "number") ? `flags ${df > 0 ? "+" + df : df}` : "",
     ].filter(Boolean).join(" • ");
 
+    const hasDiff = (it.diff_preview && String(it.diff_preview).trim().length > 0)
+      || (it.changed === true);
+
     return `
       <div class="update-row" style="margin-top:6px;">
         <div class="update-left">
-          <span class="update-meta muted">${escapeHtml(when)}</span>
-          <span class="update-meta">${escapeHtml(extra)}</span>
+          <span class="update-meta muted">${escapeHtml(extraText)}</span>
         </div>
         <div class="update-right">
-          <button type="button" class="btn btn-small" data-hv="${escapeHtml(String(it.version_id))}">View diff</button>
+          ${hasDiff ? `<button type="button" class="btn btn-small" data-hv="${escapeHtml(String(vid))}">View diff</button>` : ``}
         </div>
       </div>
     `;
