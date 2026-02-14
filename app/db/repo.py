@@ -252,6 +252,13 @@ async def upsert_vacancy(session: AsyncSession, data: dict) -> Vacancy:
             v = await session.scalar(
                 select(Vacancy).where(Vacancy.url == url)
             )
+        if v is None and content_hash and source:
+            print(f"[upsert_vacancy] Searching by (source, content_hash)")
+            v = await session.scalar(
+                select(Vacancy)
+                .where(Vacancy.source == source, Vacancy.content_hash == content_hash)
+                .limit(1)
+            )
         print(f"[upsert_vacancy] Found existing vacancy: {v is not None}")
     except Exception as e:
         print(f"[upsert_vacancy] ERROR in search: {type(e).__name__}: {e}")
@@ -281,6 +288,17 @@ async def upsert_vacancy(session: AsyncSession, data: dict) -> Vacancy:
             raise
 
     prev_hash = v.content_hash
+    # early-exit: если текст и ключевые поля не изменились — не создаём events и не коммитим
+    incoming_text = data.get("text")
+    incoming_hash = sha256_text(incoming_text) if incoming_text else None
+    if (
+        incoming_hash == v.content_hash
+        and (data.get("title") is None or data.get("title") == v.title)
+        and (data.get("company") is None or data.get("company") == v.company)
+        and (data.get("location") is None or data.get("location") == v.location)
+    ):
+        return v
+
     # ЛОГ ДО обновления: проверяем длину text перед обновлением вакансии
     if "text" in data:
         text_to_update = data.get("text") or ""
@@ -719,3 +737,20 @@ async def list_vacancy_states(
     for row_state, score in res.all():
         out.append(_state_row_to_dict(row_state, score))
     return out
+
+
+async def vacancy_get_by_url(session: AsyncSession, url: str) -> Vacancy | None:
+    if not url:
+        return None
+    q = select(Vacancy).where(Vacancy.url == url).limit(1)
+    r = await session.execute(q)
+    return r.scalars().first()
+
+
+async def vacancy_get_by_text_hash(session: AsyncSession, text_hash: str) -> Vacancy | None:
+    if not text_hash:
+        return None
+    # В модели Vacancy поле называется content_hash
+    q = select(Vacancy).where(Vacancy.content_hash == text_hash).limit(1)
+    r = await session.execute(q)
+    return r.scalars().first()
