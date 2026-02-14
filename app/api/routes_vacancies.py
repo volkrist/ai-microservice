@@ -23,20 +23,29 @@ router = APIRouter()
 async def add_manual_vacancy(
     payload: VacancyManualIn, db: AsyncSession = Depends(get_db)
 ):
-    v = await upsert_vacancy(
-        db,
-        {
-            "source": "manual",
-            "url": str(payload.url),
-            "title": payload.title,
-            "company": payload.company,
-            "location": payload.location,
-            "text": payload.text,
-            "fetched_at": datetime.utcnow(),
-            "is_active": True,
-        },
-    )
-    return {"id": v.id, "url": v.url}
+    try:
+        v = await upsert_vacancy(
+            db,
+            {
+                "source": "manual",
+                "url": str(payload.url),
+                "title": payload.title,
+                "company": payload.company,
+                "location": payload.location,
+                "text": payload.text,
+                "fetched_at": datetime.utcnow(),
+                "is_active": True,
+            },
+        )
+        return {"id": v.id, "url": v.url}
+    except Exception as e:
+        import traceback
+        tb = traceback.format_exc()
+        print("=" * 80)
+        print("TRACEBACK IN add_manual_vacancy:")
+        print(tb)
+        print("=" * 80)
+        raise HTTPException(status_code=500, detail={"error": str(e), "traceback": tb})
 
 
 class VacancyStateIn(BaseModel):
@@ -101,19 +110,25 @@ async def get_vacancy_by_id(vacancy_id: int, db: AsyncSession = Depends(get_db))
         raise HTTPException(status_code=404, detail="Vacancy not found")
 
     # базовые поля вакансии
+    description = getattr(v, "description", None)
+    text_value = v.text or description or ""
+    
     result = {
         "id": v.id,
         "title": v.title,
         "source": v.source,
         "company": getattr(v, "company", None),
         "url": v.url,
-        "created": (v.fetched_at.isoformat() if v.fetched_at else None),
-        "fetched_at": (v.fetched_at.isoformat() if v.fetched_at else None),
-        "snippet": (
-            (v.text or v.description or "")[:200] if (v.text or v.description) else ""
-        ),
+        "created": v.fetched_at.isoformat() if v.fetched_at else None,
+        "fetched_at": v.fetched_at.isoformat() if v.fetched_at else None,
+        "snippet": ((v.text or description or "")[:200] if (v.text or description) else ""),
+        "text": text_value,
         "is_active": getattr(v, "is_active", True),
     }
+    
+    # Добавляем description отдельно, если оно есть
+    if description:
+        result["description"] = description
 
     # последний анализ (score/reason/red_flags) из job_analysis_repo, если есть
     analysis = await job_analysis_repo.get_by_vacancy_id(db, vacancy_id)

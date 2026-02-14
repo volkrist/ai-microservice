@@ -131,6 +131,26 @@ h2 {
   background: transparent;
 }
 
+.btn-green {
+  background: #1f8f4a;
+  border-color: #1f8f4a;
+  color: #fff;
+}
+
+.btn-green:hover {
+  filter: brightness(1.05);
+}
+
+.btn-red {
+  background: #b23b3b;
+  border-color: #b23b3b;
+  color: #fff;
+}
+
+.btn-red:hover {
+  filter: brightness(1.05);
+}
+
 .muted {
   color: #9fb0c3;
   font-size: 13px;
@@ -228,8 +248,13 @@ h2 {
 }
 
 .badge-tracked {
-  background: #238636;
+  background: #1f8f4a;
+  border: 1px solid #1f8f4a;
   color: #fff;
+}
+
+.badge-off {
+  opacity: 0.6;
 }
 
 .track-btn-wrap {
@@ -241,12 +266,124 @@ h2 {
   display: none;
 }
 
+.search-stats-panel {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid #1d2633;
+  background: #0b0f14;
+  font-size: 14px;
+}
+
+.search-stats-panel .stat-passed {
+  color: #7ee787;
+  font-weight: 600;
+}
+
+.search-stats-panel .stat-rejected {
+  color: #f85149;
+  font-weight: 600;
+}
+
+#tab-search.mode-filtering .results-table {
+  box-shadow: 0 0 0 1px rgba(255, 210, 0, 0.25);
+}
+
+#tab-search.mode-learning .results-table {
+  box-shadow: 0 0 0 1px rgba(0, 255, 140, 0.15);
+}
+
+.rejected-block {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid #3d1d1d;
+  background: rgba(207, 34, 46, 0.08);
+  font-size: 14px;
+}
+
+.rejected-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.rejected-title {
+  font-weight: 600;
+  color: #f85149;
+}
+
+.rejected-summary {
+  color: #9fb0c3;
+  margin-bottom: 8px;
+}
+
+.rejected-list.hidden {
+  display: none;
+}
+
+.rejected-item {
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 13px;
+}
+
+.rejected-item:last-child {
+  border-bottom: none;
+}
+
+.explain-decision {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #9fb0c3;
+}
+
+.explain-decision:empty {
+  display: none;
+}
+
+.mode-pill-learning {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: #1a3a2e;
+  border: 1px solid #2d5a45;
+  color: #7ee787;
+  margin-right: 10px;
+  font-weight: 600;
+}
+
+.mode-pill-filtering {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: #2d2a1a;
+  border: 1px solid #5a552d;
+  color: #e3b341;
+  margin-right: 10px;
+  font-weight: 600;
+}
+
 .result-row {
   cursor: pointer;
 }
 
 .result-row:hover {
   background: #111826;
+}
+
+.result-row.row-pass {
+  border-left: 3px solid #1f8f4a;
+}
+
+.result-row.row-reject {
+  border-left: 3px solid #cf222e;
+  background: rgba(207, 34, 46, 0.08);
+}
+
+.result-row.row-reject:hover {
+  background: rgba(207, 34, 46, 0.12);
 }
 
 .detail-content {
@@ -378,6 +515,92 @@ h2 {
   color: #9fb0c3;
   white-space: pre-wrap;
   font-size: 13px;
+}
+
+.history-header{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+}
+
+.history-item{
+  margin-top:10px;
+  padding:10px 12px;
+  border:1px solid rgba(255,255,255,0.08);
+  border-radius:12px;
+  background: rgba(255,255,255,0.03);
+}
+
+.history-meta{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin-bottom:8px;
+}
+
+.history-diff{
+  margin:0;
+  padding:10px 12px;
+  border-radius:10px;
+  background: rgba(0,0,0,0.35);
+  overflow:auto;
+  white-space:pre-wrap;
+  word-break:break-word;
+  font-size:12px;
+  line-height:1.35;
+}
+
+.history-hashes{
+  margin-top:8px;
+}
+.history-hashes summary{
+  cursor:pointer;
+  opacity:0.8;
+}
+.badge-warn{
+  border-color: rgba(255,255,255,0.25);
+}
+
+/* --- LAYOUT: make panels wide like before --- */
+.container {
+  max-width: 1400px;   /* было ощущение "широкого" интерфейса */
+  width: 100%;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+.panel {
+  width: 100%;
+}
+
+/* --- ANALYZE: restore full two-column layout --- */
+.analyze-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr; /* слева чуть шире */
+  gap: 16px;
+  align-items: start;
+}
+
+.analyze-left textarea,
+#analyzeInput {
+  width: 100%;
+  min-height: 360px;   /* чтобы не было "маленького" блока */
+}
+
+#analyzeResult {
+  width: 100%;
+  min-height: 360px;
+}
+
+.analyze-right {
+  min-width: 0; /* чтобы контент не ломал сетку */
+}
+
+/* если где-то панель/контент искусственно сужается */
+.tab-section.active {
+  width: 100%;
 }
 
 .updates-list .update-row {
@@ -789,6 +1012,40 @@ h2 {
   border-color: rgba(255, 255, 255, 0.14);
 }
 
+/* Analyze status chips (Cache/HARD/WARN/Text changed) */
+.analyze-status-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.analyze-status-chips .badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #eaf2ff;
+}
+
+.analyze-status-chips .badge-warn {
+  border-color: rgba(255, 200, 0, 0.35);
+  background: rgba(255, 200, 0, 0.12);
+}
+
+.analyze-status-chips .badge-bad {
+  border-color: rgba(231, 76, 60, 0.35);
+  background: rgba(231, 76, 60, 0.12);
+}
+
+.analyze-status-chips .badge-ok {
+  border-color: rgba(46, 204, 113, 0.35);
+  background: rgba(46, 204, 113, 0.12);
+}
+
 /* Score badge (если тоже слишком белый) */
 .score-badge {
   background: rgba(255, 255, 255, 0.1);
@@ -863,4 +1120,285 @@ h2 {
 
 .impact-neg {
   color: inherit;
+}
+
+/* =========================
+   Analyze result (new card)
+   ========================= */
+
+.analyze-card {
+  border: 1px solid rgba(255,255,255,0.10);
+  background: rgba(255,255,255,0.04);
+  border-radius: 14px;
+  padding: 14px;
+}
+
+.analyze-summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid rgba(255,255,255,0.08);
+}
+
+.analyze-summary-left { min-width: 260px; }
+.analyze-summary-right { text-align: right; min-width: 160px; }
+
+.analyze-score-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.score-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-weight: 700;
+  border: 1px solid rgba(255,255,255,0.16);
+  background: rgba(255,255,255,0.08);
+}
+
+.score-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-weight: 600;
+  border: 1px solid rgba(255,255,255,0.16);
+  background: rgba(255,255,255,0.06);
+}
+
+.score-high { border-color: rgba(46,204,113,0.35); }
+.score-mid  { border-color: rgba(241,196,15,0.35); }
+.score-low  { border-color: rgba(231,76,60,0.35); }
+
+.score-why { margin-top: 2px; }
+
+.analyze-status-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.14);
+  background: rgba(255,255,255,0.06);
+  font-size: 12px;
+  color: #eaf2ff;
+}
+
+.badge-warn {
+  border-color: rgba(241,196,15,0.35);
+  background: rgba(241,196,15,0.10);
+}
+
+.hint-ok, .hint-warn {
+  margin: 10px 0 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255,255,255,0.10);
+  background: rgba(255,255,255,0.05);
+}
+
+.hint-ok   { border-color: rgba(46,204,113,0.25); }
+.hint-warn { border-color: rgba(231,76,60,0.25); }
+
+.analyze-section {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255,255,255,0.08);
+}
+
+.analyze-sections {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.analyze-bullets {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.analyze-bullets li { margin: 6px 0; }
+
+.analyze-hash { margin-top: 6px; }
+
+/* delta box: чуть более "карточно" */
+.delta-box .delta-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+/* чтобы правая колонка не выглядела "обрезанной" */
+#tab-analyze .analyze-right {
+  min-height: 540px;
+}
+
+#analyzeResult {
+  overflow: visible;
+}
+
+/* ---- Analyze layout: make it wide like old screenshot ---- */
+
+/* widen main container */
+.container {
+  max-width: 1400px; /* было меньше -> давало узкую карточку */
+  width: calc(100% - 40px);
+}
+
+/* 2 columns */
+.analyze-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr; /* левее шире, как на "1 скрине" */
+  gap: 16px;
+  align-items: start;
+}
+
+/* allow children to shrink without ломания */
+.analyze-left,
+.analyze-right {
+  min-width: 0;
+}
+
+/* left textarea area */
+#analyzeInput {
+  width: 100%;
+  min-height: 420px;
+  resize: vertical;
+}
+
+/* right result should fill column, not be "card in card" */
+#analyzeResult,
+.analyze-card {
+  width: 100%;
+  max-width: none;
+}
+
+/* make right side scroll if content is long */
+.analyze-right {
+  max-height: calc(100vh - 190px);
+  overflow: auto;
+  padding-right: 6px; /* чтобы скролл не резал текст */
+}
+
+/* Analyze layout — как раньше: центрированный блок и две колонки */
+#tab-analyze .analyze-grid {
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+#tab-analyze .analyze-grid {
+  display: grid;
+  grid-template-columns: 420px 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+#tab-analyze .analyze-left textarea {
+  height: 240px;
+  resize: vertical;
+}
+
+/* чтобы правый блок не раздувал сетку */
+#tab-analyze .analyze-right,
+#tab-analyze #analyzeResult {
+  min-width: 0;
+}
+
+/* чтобы "карточка результата" выглядела как раньше и не распирала страницу */
+#tab-analyze #analyzeResult .analyze-card {
+  max-height: 72vh;
+  overflow: auto;
+}
+
+/* ===== FINAL OVERRIDES (must be last) ===== */
+.score-badge.score-high { background: rgba(80,220,140,0.14); border-color: rgba(80,220,140,0.28); }
+.score-badge.score-mid  { background: rgba(255,190,80,0.16); border-color: rgba(255,190,80,0.30); }
+.score-badge.score-low  { background: rgba(255,80,80,0.18);  border-color: rgba(255,80,80,0.35);  }
+
+.score-tag.score-high { background: rgba(80,220,140,0.14); border-color: rgba(80,220,140,0.28); }
+.score-tag.score-mid  { background: rgba(255,190,80,0.16); border-color: rgba(255,190,80,0.30); }
+.score-tag.score-low  { background: rgba(255,80,80,0.18);  border-color: rgba(255,80,80,0.35);  }
+
+.analyze-status-chips .badge-ok{
+  border-color: rgba(46,204,113,0.35);
+  background: rgba(46,204,113,0.12);
+}
+.analyze-status-chips .badge-bad{
+  border-color: rgba(231,76,60,0.35);
+  background: rgba(231,76,60,0.12);
+}
+.analyze-status-chips .badge-warn{
+  border-color: rgba(241,196,15,0.35);
+  background: rgba(241,196,15,0.10);
+}
+
+/* View mode toggle (Learning / Filtering) */
+.viewmode-row { margin: 10px 0 12px; }
+.seg{
+  display:inline-flex;
+  gap:6px;
+  padding:6px;
+  border-radius:12px;
+  border:1px solid rgba(255,255,255,0.14);
+  background: rgba(255,255,255,0.05);
+}
+.seg-btn{
+  border:1px solid rgba(255,255,255,0.16);
+  background: rgba(255,255,255,0.06);
+  color:#eaf2ff;
+  padding:6px 10px;
+  border-radius:10px;
+  font-weight:700;
+  font-size:12px;
+  cursor:pointer;
+}
+.seg-btn.is-on{
+  background: rgba(80, 220, 140, 0.16);
+  border-color: rgba(80, 220, 140, 0.35);
+}
+
+/* Stronger score tag colors */
+.score-tag.score-high { background: rgba(80, 220, 140, 0.16); border-color: rgba(80, 220, 140, 0.35); }
+.score-tag.score-mid  { background: rgba(255, 190, 80, 0.16); border-color: rgba(255, 190, 80, 0.35); }
+.score-tag.score-low  { background: rgba(255, 80, 80, 0.16);  border-color: rgba(255, 80, 80, 0.35); }
+
+/* Make status chips more "signal-like" */
+.analyze-status-chips .badge-ok{
+  border-color: rgba(80, 220, 140, 0.35);
+  background: rgba(80, 220, 140, 0.12);
+}
+.analyze-status-chips .badge-warn{
+  border-color: rgba(255, 190, 80, 0.35);
+  background: rgba(255, 190, 80, 0.12);
+}
+.analyze-status-chips .badge-bad{
+  border-color: rgba(255, 80, 80, 0.35);
+  background: rgba(255, 80, 80, 0.12);
+}
+
+.badge-bad{
+  border-color: rgba(231,76,60,0.35);
+  background: rgba(231,76,60,0.12);
+}
+.badge-ok{
+  border-color: rgba(46,204,113,0.35);
+  background: rgba(46,204,113,0.12);
 }

@@ -224,45 +224,89 @@ async def update_profile(
 
 
 async def upsert_vacancy(session: AsyncSession, data: dict) -> Vacancy:
-    # data must contain: source, url, title; optional external_id, text, published_at, etc.
-    text = data.get("text")
-    content_hash = sha256_text(text) if text else None
-    data["content_hash"] = content_hash
+    print(f"[upsert_vacancy] START, data keys: {list(data.keys())}")
+    try:
+        # data must contain: source, url, title; optional external_id, text, published_at, etc.
+        text = data.get("text")
+        print(f"[upsert_vacancy] text len: {len(text) if text else 0}")
+        content_hash = sha256_text(text) if text else None
+        print(f"[upsert_vacancy] content_hash: {content_hash}")
+        data["content_hash"] = content_hash
 
-    # try by url first
-    res = await session.execute(select(Vacancy).where(Vacancy.url == data["url"]))
-    v = res.scalar_one_or_none()
-    if v is None and data.get("external_id"):
-        res = await session.execute(
-            select(Vacancy).where(
-                Vacancy.source == data["source"],
-                Vacancy.external_id == data["external_id"],
+        # Логика поиска существующей вакансии:
+        # если есть external_id → искать по (source, external_id)
+        # иначе → искать по url
+        source = data.get("source")
+        external_id = data.get("external_id")
+        url = data.get("url")
+        print(f"[upsert_vacancy] source={source}, external_id={external_id}, url={url}")
+
+        v = None
+        if source and external_id:
+            print(f"[upsert_vacancy] Searching by (source, external_id)")
+            v = await session.scalar(
+                select(Vacancy).where(Vacancy.source == source, Vacancy.external_id == external_id)
             )
-        )
-        v = res.scalar_one_or_none()
+        elif url:
+            print(f"[upsert_vacancy] Searching by url")
+            v = await session.scalar(
+                select(Vacancy).where(Vacancy.url == url)
+            )
+        print(f"[upsert_vacancy] Found existing vacancy: {v is not None}")
+    except Exception as e:
+        print(f"[upsert_vacancy] ERROR in search: {type(e).__name__}: {e}")
+        import traceback
+        traceback.print_exc()
+        raise
 
     if v is None:
         payload = {k: data[k] for k in data if k in VACANCY_ATTRS}
-        v = Vacancy(**payload)
-        session.add(v)
-        await session.flush()
 
-        session.add(UserState(vacancy_id=v.id))
-        session.add(VacancyEvent(vacancy_id=v.id, type="new", diff_summary=None))
-        await session.commit()
-        await session.refresh(v)
-        return v
+        text_to_save = payload.get("text") or ""
+        print(f"[CREATE VACANCY] text len = {len(text_to_save)}")
+        print(f"[CREATE VACANCY] PREVIEW: {text_to_save[:200]}")
+        print(f"[CREATE VACANCY] payload keys: {list(payload.keys())}")
+        print(f"[CREATE VACANCY] VACANCY_ATTRS: {VACANCY_ATTRS}")
+
+        try:
+            v = Vacancy(**payload)
+            session.add(v)
+            await session.commit()
+            await session.refresh(v)
+            return v
+        except Exception as e:
+            print(f"[CREATE VACANCY] ERROR: {type(e).__name__}: {e}")
+            import traceback
+            traceback.print_exc()
+            raise
 
     prev_hash = v.content_hash
+    # ЛОГ ДО обновления: проверяем длину text перед обновлением вакансии
+    if "text" in data:
+        text_to_update = data.get("text") or ""
+        print(f"[UPDATE VACANCY] text len = {len(text_to_update)}")
+        print(f"[UPDATE VACANCY] PREVIEW: {text_to_update[:200]}")
     for k in VACANCY_ATTRS:
         if k in data:
             setattr(v, k, data[k])
 
     await session.flush()
 
-    st = (
-        await session.execute(select(UserState).where(UserState.vacancy_id == v.id))
-    ).scalar_one()
+    # Убеждаемся, что UserState существует (если вакансия была создана до автоматического создания UserState)
+    st_res = await session.execute(select(UserState).where(UserState.vacancy_id == v.id))
+    st = st_res.scalar_one_or_none()
+    if st is None:
+        session.add(UserState(vacancy_id=v.id))
+        await session.flush()
+        st_res = await session.execute(select(UserState).where(UserState.vacancy_id == v.id))
+        st = st_res.scalar_one()
+
+    # История/события на апдейте: создаем событие "updated" если content_hash изменился
+    new_hash = data.get("content_hash")
+    if new_hash and prev_hash and new_hash != prev_hash:
+        session.add(VacancyEvent(vacancy_id=v.id, type="updated", diff_summary=None))
+
+    # Дополнительная логика для tracked вакансий (если нужна)
     if st.tracked and prev_hash and content_hash and prev_hash != content_hash:
         session.add(
             VacancyEvent(
@@ -492,6 +536,7 @@ async def get_track_updates_with_versions(
 
         last = await get_last_tracked_version(session, vac.id)
         prev_hash = last.text_only_hash if last else None
+
         changed = False
         changed_at: datetime | None = None
         diff_preview: str | None = None
@@ -509,6 +554,7 @@ async def get_track_updates_with_versions(
                 analysis_snapshot=None,
                 impact=None,
             )
+            # baseline тоже должен попадать в updates
             changed_at = new_v.created_at
         elif current_hash != last.text_only_hash:
             d = make_diff(last.text, current_text, max_lines=20)
@@ -538,6 +584,10 @@ async def get_track_updates_with_versions(
             diff_preview = new_v.diff_preview
             diff_stats = new_v.diff_stats
             impact = new_v.impact
+        else:
+            # unchanged: но для updates нам нужно время последней версии
+            if last is not None:
+                changed_at = last.created_at
 
         item = {
             "vacancy_id": vac.id,

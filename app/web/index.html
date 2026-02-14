@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>AI Job Finder</title>
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=1001" />
 </head>
 
 <body>
@@ -25,10 +25,19 @@
     <!-- SEARCH TAB -->
     <section id="tab-search" class="panel tab-section active">
       <h2>Search</h2>
+
+      <div id="viewModeToggleSearch" class="viewmode-row"></div>
+      <div class="row form-row">
+        <label for="minScoreInput">Min score (Filtering)</label>
+        <input id="minScoreInput" type="number" min="0" max="100" class="input input-narrow" value="60" />
+      </div>
+      <div id="searchStatsPanel" class="search-stats-panel" style="display:none;"></div>
       <div class="row form-row">
         <input id="keywordsInput" type="text" class="input" placeholder="fastapi, junior, qa" />
         <input id="freshnessDaysInput" type="number" min="0" class="input" placeholder="freshness days" value="3" />
         <button type="button" id="searchBtn" class="btn" data-label="Search">Search</button>
+        <button type="button" class="btn btn-sm btn-green" id="trackAllBtn">Track all</button>
+        <button type="button" class="btn btn-sm btn-red" id="untrackAllBtn">Untrack all</button>
       </div>
       <div class="row form-row analyze-first-row">
         <label for="analyzeFirstN">Analyze first</label>
@@ -56,6 +65,7 @@
         </table>
       </div>
       <div id="noResults" class="muted" style="display:none;">No results</div>
+      <div id="rejectedBlock" class="rejected-block" style="display:none;"></div>
     </section>
 
     <!-- DETAILS TAB -->
@@ -85,6 +95,8 @@
           </div>
         </div>
         <div class="analyze-right">
+          <div id="viewModeToggleAnalyze" class="viewmode-row"></div>
+
           <div id="analyzeEmpty" class="muted">No analysis yet</div>
           <div id="analyzeResult" class="hidden"></div>
           <div id="analyzeError" class="error-block hidden"></div>
@@ -140,7 +152,8 @@
     </section>
   </main>
 
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=1001"></script>
+  <!-- UI_MARK: HRB_WEB_DIR -->
 </body>
 
 </html>

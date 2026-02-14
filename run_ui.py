@@ -1,21 +1,20 @@
-"""Запуск UI на http://127.0.0.1:8000 (отдельно от API)."""
-
-import os
-import webbrowser
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+from functools import partial
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
 
 PORT = 8000
-WEB_DIR = os.path.join(os.path.dirname(__file__), "app", "web")
+
+BASE_DIR = Path(__file__).resolve().parent
+WEB_DIR = BASE_DIR / "app" / "web"
+
+print("UI WEB_DIR =", WEB_DIR)
 
 
 def run():
-    os.chdir(WEB_DIR)
-    server = HTTPServer(("", PORT), SimpleHTTPRequestHandler)
-    url = f"http://127.0.0.1:{PORT}"
-    print(f"UI: {url}")
-    print("API должен быть запущен на http://127.0.0.1:8001")
-    webbrowser.open(url)
-    server.serve_forever()
+    handler = partial(SimpleHTTPRequestHandler, directory=str(WEB_DIR))
+    httpd = ThreadingHTTPServer(("127.0.0.1", PORT), handler)
+    print(f"UI URL: http://127.0.0.1:{PORT}")
+    httpd.serve_forever()
 
 
 if __name__ == "__main__":

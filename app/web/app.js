@@ -1,3 +1,5 @@
+console.log("APP.JS [HRB]", "loaded at", location.href);
+document.title = "AI Job Finder";
 const API_BASE = localStorage.getItem("API_BASE") || "http://127.0.0.1:8001";
 const API_V1 = `${API_BASE}/v1`;
 console.log("API_BASE =", API_BASE, "API_V1 =", API_V1);
@@ -19,12 +21,14 @@ let uiState = {
   trackedTextHashes: [],
   trackedVacancyIds: [],
   lastSearchResults: [],
+  viewMode: "learning",
   // Analyze tab persistence
   analyzeText: "",
   analyzeResult: null,
   analyzeVacancyId: null,
   analyzeTextHash: null,
   analyzeLastHash: null,
+  analyzeLastAnalyzedVacancyId: null,
 };
 
 function loadState() {
@@ -65,6 +69,14 @@ function normalizeView(view) {
 }
 
 const trackedState = {};
+
+function initTrackedStateFromUiState() {
+  const ids = Array.isArray(uiState.trackedVacancyIds) ? uiState.trackedVacancyIds : [];
+  ids.forEach((id) => {
+    trackedState[String(id)] = true;
+  });
+}
+
 /** AI analysis result by vacancy id (from POST /search/{id}/analyze). Used for Details from memory. */
 const analysisByVacancyId = {};
 let searchResults = [];
@@ -104,6 +116,42 @@ function formatDate(v) {
   return String(v);
 }
 
+function renderViewModeToggles() {
+  const ids = ["viewModeToggleSearch", "viewModeToggleAnalyze"];
+  const cur = (uiState && uiState.viewMode) ? uiState.viewMode : "learning";
+
+  ids.forEach(id => {
+    const el = $(id);
+    if (!el) return;
+
+    el.innerHTML = `
+      <div class="seg">
+        <button type="button" class="seg-btn ${cur === "learning" ? "is-on" : ""}" data-mode="learning">Learning</button>
+        <button type="button" class="seg-btn ${cur === "filtering" ? "is-on" : ""}" data-mode="filtering">Filtering</button>
+      </div>
+    `;
+
+    el.querySelectorAll("button[data-mode]").forEach(btn => {
+      btn.addEventListener("click", () => setViewMode(btn.getAttribute("data-mode")));
+    });
+  });
+}
+
+function setViewMode(mode) {
+  const m = (mode === "filtering") ? "filtering" : "learning";
+  patchState({ viewMode: m });
+  const searchPanel = $("tab-search");
+  if (searchPanel) {
+    searchPanel.classList.toggle("mode-filtering", m === "filtering");
+    searchPanel.classList.toggle("mode-learning", m !== "filtering");
+  }
+  renderViewModeToggles();
+  renderAnalyzeResult(uiState.analyzeResult);
+  if (typeof renderResults === "function" && Array.isArray(searchResults)) {
+    renderResults(searchResults);
+  }
+}
+
 async function apiFetch(url, options = {}) {
   const fullUrl = url.startsWith("http") ? url : api(url);
   const res = await fetch(fullUrl, {
@@ -129,12 +177,48 @@ function escapeHtml(s) {
     .replace(/'/g, "&#039;");
 }
 
+async function getVacancyForDetailsById(id) {
+  const idStr = String(id);
+  const idNum = Number(id);
+  const list =
+    (Array.isArray(searchResults) && searchResults.length && searchResults) ||
+    uiState.lastSearchResults ||
+    [];
+  const found = list.find((x) => String(x.id) === idStr);
+
+  // Всегда запрашиваем полные данные с бэкенда (score_reason, red_flags с evidence), иначе в Details неполная информация
+  try {
+    const data = await apiFetch(`${API_V1}/vacancies/${encodeURIComponent(idNum)}`);
+    if (data && typeof data === "object") {
+      return { ...(found || {}), ...data };
+    }
+  } catch (e) {
+    console.warn("getVacancyForDetailsById: API failed, using list data", e);
+  }
+
+  if (found) return found;
+  throw new Error("Vacancy not found in UI state");
+}
+
+function formatLocalDateTime(dt) {
+  if (!dt) return "";
+  const d = new Date(dt);
+  if (Number.isNaN(d.getTime())) return String(dt);
+  return d.toLocaleString(undefined, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
 function getTrackedForRow(v) {
   const idNum = Number(v && v.id);
-  if (Number.isFinite(idNum) && Array.isArray(uiState.trackedVacancyIds)) {
-    return uiState.trackedVacancyIds.includes(idNum);
-  }
-  return false;
+  if (!Number.isFinite(idNum)) return false;
+  if (Array.isArray(uiState.trackedVacancyIds) && uiState.trackedVacancyIds.includes(idNum)) return true;
+  return !!trackedState[String(idNum)];
 }
 
 function updateRowTrackedState(tr, tracked) {
@@ -142,9 +226,26 @@ function updateRowTrackedState(tr, tracked) {
   const badgeCell = tr.querySelector(".tracked-badge-cell");
   const trackWrap = tr.querySelector(".track-wrap-track");
   const untrackWrap = tr.querySelector(".track-wrap-untrack");
-  if (badgeCell) badgeCell.innerHTML = tracked ? `<span class="badge badge-tracked">yes</span>` : `<span class="badge">no</span>`;
+  if (badgeCell) badgeCell.innerHTML = tracked ? `<span class="badge badge-tracked">yes</span>` : `<span class="badge badge-off">no</span>`;
   if (trackWrap) trackWrap.classList.toggle("hidden", tracked);
   if (untrackWrap) untrackWrap.classList.toggle("hidden", !tracked);
+}
+
+function updateRowTrackedUI(vacancyId, isTracked) {
+  const row = document.querySelector(`tr.result-row[data-vacancy-id="${vacancyId}"]`);
+  if (!row) return;
+
+  const cell = row.querySelector(".tracked-badge-cell");
+  if (cell) {
+    cell.innerHTML = isTracked
+      ? `<span class="badge badge-tracked">yes</span>`
+      : `<span class="badge badge-off">no</span>`;
+  }
+
+  const wrapTrack = row.querySelector(".track-wrap-track");
+  const wrapUntrack = row.querySelector(".track-wrap-untrack");
+  if (wrapTrack) wrapTrack.classList.toggle("hidden", !!isTracked);
+  if (wrapUntrack) wrapUntrack.classList.toggle("hidden", !isTracked);
 }
 
 function renderRedFlagBadges(redFlags) {
@@ -156,47 +257,140 @@ function renderRedFlagBadges(redFlags) {
 }
 
 function buildAnalyzeTextFromVacancy(v) {
-  const flags = Array.isArray(v.red_flags) ? v.red_flags : [];
-  const flagsText = flags.length
-    ? flags.map(f => `- ${f.label} (${f.code}): ${f.evidence || ""}`.trim()).join("\n")
-    : "none";
-
-  return [
-    `Title: ${v.title || ""}`,
-    `Source: ${v.source || ""}`,
-    v.url ? `URL: ${v.url}` : "",
-    v.snippet ? `Snippet: ${v.snippet}` : "",
-    `Score: ${v.score ?? ""}`,
-    `Score reason:\n${v.score_reason || ""}`,
-    `Red flags:\n${flagsText}`
-  ].filter(Boolean).join("\n\n");
+  // приоритет: полный текст -> текст -> snippet
+  return String(v.full_text || v.text || v.snippet || "").trim();
 }
 
 function switchTab(viewKey, options = {}) {
-  const persist = options.persist !== false; // по умолчанию сохраняем activeView в uiState
-  // viewKey can be "details" or "tab-details" – normalize to both logical and DOM id
+  const persist = options.persist !== false;
+
+  // viewKey can be "details" or "tab-details"
   const tabId = viewKey.startsWith("tab-") ? viewKey : `tab-${viewKey}`;
   const logical = viewKey.startsWith("tab-") ? viewKey.slice(4) : viewKey;
 
-  // в state храним только логическое имя ("details"), не "tab-details"
   if (persist) {
     patchState({ activeView: normalizeView(logical) });
   }
 
+  // buttons
   document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-  document.querySelectorAll(".tab-section").forEach(s => s.classList.remove("active"));
+
+  // sections: active + hidden must be consistent
+  document.querySelectorAll(".tab-section").forEach(s => {
+    s.classList.remove("active");
+    s.classList.add("hidden");
+  });
+
   const btn = document.querySelector(`[data-tab="${tabId}"]`);
   const section = $(tabId);
+
   if (btn) btn.classList.add("active");
-  if (section) section.classList.add("active");
+  if (section) {
+    section.classList.add("active");
+    section.classList.remove("hidden");
+  }
+
+  if (logical === "analyze") {
+    const ta = document.querySelector("#tab-analyze #analyzeInput") || $("analyzeInput");
+    if (ta) ta.value = uiState.analyzeText || "";
+    try {
+      renderAnalyzeResult(uiState.analyzeResult);
+    } catch {}
+    if (typeof updateAnalyzeButtonState === "function") updateAnalyzeButtonState();
+  }
 }
 
-function goAnalyzeWithVacancy(v) {
+function pickVacancyTextForAnalyze(v) {
+  // Пытаемся найти "настоящий" текст вакансии в разных возможных полях
+  const candidates = [
+    v && v.text,
+    v && v.full_text,
+    v && v.raw_text,
+    v && v.description,
+    v && v.body,
+    v && v.content,
+  ];
+  for (const t of candidates) {
+    if (typeof t === "string" && t.trim().length >= 20) return t.trim();
+  }
+
+  // Фолбэк: соберём минимальный текст из title+snippet, если полного текста нет
+  const title = (v && v.title) ? String(v.title).trim() : "";
+  const snippet = (v && v.snippet) ? String(v.snippet).trim() : "";
+  const parts = [];
+  if (title) parts.push(title);
+  if (snippet) parts.push(snippet);
+  return parts.join("\n\n").trim();
+}
+
+function autosizeTextarea(el) {
+  if (!el) return;
+  el.style.height = "auto";
+  el.style.height = Math.min(el.scrollHeight, 720) + "px"; // лимит чтобы не ломать layout
+}
+
+async function fetchVacancyFullText(vacancyId) {
+  try {
+    const resp = await fetch(`${API_V1}/vacancies/${vacancyId}`);
+    if (!resp.ok) return "";
+
+    const data = await resp.json();
+    const text =
+      data.text ||
+      data.description ||
+      data.raw_text ||
+      data.full_text ||
+      data.content ||
+      "";
+
+    const t = String(text || "").trim();
+    const full = t.length >= 50 ? t : "";
+    
+    console.log(
+      "[fetchVacancyFullText]",
+      "len =", full.length,
+      full.slice(0, 120)
+    );
+    
+    return full;
+  } catch {
+    return "";
+  }
+}
+
+async function goAnalyzeWithVacancy(v) {
   if (!v) return;
-  const text = buildAnalyzeTextFromVacancy(v);
-  const input = $("analyzeInput");
-  if (input) input.value = text;
-  switchTab("analyze");
+
+  // Источник истины для Analyze — uiState.analyzeText; textarea всегда его отражает
+  const initialText = (v.text && v.text.trim()) ? v.text.trim() : (buildAnalyzeTextFromVacancy(v) || "");
+  const full = await fetchVacancyFullText(v.id);
+  const textToUse = (full && full.length >= 50) ? full : initialText;
+
+  uiState.analyzeVacancyId = v.id;
+  uiState.analyzeText = textToUse;
+  uiState.analyzeTextHash = null;
+  uiState.analyzeResult = null;
+  try {
+    patchState({ analyzeVacancyId: v.id, analyzeText: textToUse, analyzeTextHash: null, analyzeResult: null });
+  } catch {}
+
+  switchTab("tab-analyze");
+
+  requestAnimationFrame(() => {
+    const ta = document.querySelector("#tab-analyze #analyzeInput") || $("analyzeInput");
+    if (ta) {
+      ta.value = uiState.analyzeText || "";
+      ta.scrollTop = 0;
+    }
+    try {
+      renderAnalyzeResult(uiState.analyzeResult);
+    } catch {}
+    if (typeof updateAnalyzeButtonState === "function") updateAnalyzeButtonState();
+    setTimeout(() => {
+      const ta2 = document.querySelector("#tab-analyze #analyzeInput");
+      if (ta2) autosizeTextarea(ta2);
+    }, 0);
+  });
 }
 
 async function markViewedIfPossible(v) {
@@ -229,6 +423,20 @@ async function openDetailsTab(v, options = {}) {
       if (emptyEl) emptyEl.classList.add("hidden");
       contentEl.classList.remove("hidden");
       contentEl.innerHTML = htmlFromState;
+      // После F5 Tracked в сохранённом HTML мог устареть — подставляем актуальное состояние из uiState/trackedState
+      const sid = uiState.selectedVacancyId;
+      if (sid != null) {
+        const tracked = getTrackedForRow({ id: sid });
+        const trackWrap = contentEl.querySelector(".detail-track-row .track-wrap-track");
+        const untrackWrap = contentEl.querySelector(".detail-track-row .track-wrap-untrack");
+        const badge = contentEl.querySelector(".detail-track-row .badge-tracked, .detail-track-row .badge-off");
+        if (trackWrap) trackWrap.classList.toggle("hidden", tracked);
+        if (untrackWrap) untrackWrap.classList.toggle("hidden", !tracked);
+        if (badge) {
+          badge.className = tracked ? "badge badge-tracked" : "badge badge-off";
+          badge.textContent = tracked ? "yes" : "no";
+        }
+      }
     } else {
       // detailsHtml пустой — показываем плейсхолдер
       if (emptyEl) emptyEl.classList.remove("hidden");
@@ -240,7 +448,13 @@ async function openDetailsTab(v, options = {}) {
   if (emptyEl) emptyEl.classList.add("hidden");
   if (contentEl) contentEl.classList.remove("hidden");
 
-  const tracked = getTrackedForRow(v);
+  // Tracked только из trackedState / uiState, не из v.tracked
+  const isTracked =
+    !!trackedState[String(v.id)] ||
+    (Array.isArray(uiState.trackedVacancyIds) && uiState.trackedVacancyIds.includes(Number(v.id)));
+
+  console.log("OPEN_DETAILS", { id: v?.id, isTracked, trackedIds: uiState.trackedVacancyIds });
+
   const analysis = analysisByVacancyId[v.id];
   const score = analysis ? analysis.score : (v.score != null ? Number(v.score) : "");
   const reason = escapeHtml((analysis ? analysis.reason : v.score_reason) || "");
@@ -252,7 +466,7 @@ async function openDetailsTab(v, options = {}) {
     const ev = escapeHtml((f.evidence || "").slice(0, 300));
     return `<div class="detail-flag"><strong>${label}</strong> (${code}): ${ev}</div>`;
   }).join("");
-  const trackedBadge = tracked ? `<span class="badge badge-tracked">yes</span>` : `<span class="badge">no</span>`;
+  const trackedBadge = isTracked ? `<span class="badge badge-tracked">yes</span>` : `<span class="badge badge-off">no</span>`;
 
   contentEl.innerHTML = `
     <div class="detail-field"><strong>Title:</strong> ${escapeHtml(v.title || "")}</div>
@@ -266,17 +480,38 @@ async function openDetailsTab(v, options = {}) {
     </div>
     <div class="detail-field detail-track-row">
       <strong>Tracked:</strong> ${trackedBadge}
-      <span class="track-btn-wrap track-wrap-track${tracked ? " hidden" : ""}">
-        <button type="button" class="trackBtn btn btn-sm" data-id="${v.id}" data-track="true">Track</button>
+      <span class="track-btn-wrap track-wrap-track${isTracked ? " hidden" : ""}">
+        <button type="button" class="trackBtn btn btn-sm btn-green" data-id="${v.id}" data-track="true">Track</button>
       </span>
-      <span class="track-btn-wrap track-wrap-untrack${!tracked ? " hidden" : ""}">
-        <button type="button" class="trackBtn btn btn-ghost btn-sm" data-id="${v.id}" data-track="false">Untrack</button>
+      <span class="track-btn-wrap track-wrap-untrack${!isTracked ? " hidden" : ""}">
+        <button type="button" class="trackBtn btn btn-ghost btn-sm btn-red" data-id="${v.id}" data-track="false">Untrack</button>
       </span>
       <button type="button" id="detailsAnalyzeBtn" class="btn secondary">Analyze this vacancy</button>
+    </div>
+    <div class="detail-field" style="margin-top:12px;">
+      <div class="history-header">
+        <strong>History</strong>
+        <button type="button" class="btn btn-small" id="historyRefreshBtn">Refresh</button>
+      </div>
+      <div id="historyBox" class="muted" style="margin-top:8px;">No history loaded</div>
     </div>
   `;
   const detailsAnalyzeBtn = $("detailsAnalyzeBtn");
   if (detailsAnalyzeBtn) detailsAnalyzeBtn.onclick = () => goAnalyzeWithVacancy(selectedVacancy);
+
+  const historyRefreshBtn = $("historyRefreshBtn");
+  if (historyRefreshBtn) historyRefreshBtn.onclick = async () => {
+    try {
+      await loadHistory(v.id);
+    } catch (e) {
+      console.warn("loadHistory failed", e);
+    }
+  };
+  try {
+    await loadHistory(v.id);
+  } catch (e) {
+    console.warn("loadHistory failed", e);
+  }
 
   // помечаем вакансию как просмотренную через VacancyState, если есть text_hash
   await markViewedIfPossible({ ...v, analysis });
@@ -297,30 +532,160 @@ async function openDetailsTab(v, options = {}) {
   }
 }
 
+async function loadHistory(vacancyId) {
+  const box = $("historyBox");
+  if (box) box.textContent = "Loading...";
+  try {
+    const data = await apiFetch(`/vacancies/${vacancyId}`);
+    renderHistoryItems(data);
+  } catch (e) {
+    if (box) box.innerHTML = `<div class="muted">Failed to load vacancy data</div>`;
+    throw e;
+  }
+}
+
+function renderHistoryItems(vacancy) {
+  const box = $("historyBox");
+  if (!box) return;
+
+  if (!vacancy || typeof vacancy !== "object") {
+    box.innerHTML = `<div class="muted">No vacancy data</div>`;
+    return;
+  }
+
+  const fetchedAt = escapeHtml(String(vacancy.fetched_at || vacancy.created || ""));
+  const textHash = escapeHtml(String(vacancy.text_hash || vacancy.content_hash || ""));
+  const snippet = escapeHtml(String((vacancy.snippet || vacancy.text || "").slice(0, 200)));
+  const score = vacancy.score != null ? String(vacancy.score) : "";
+
+  box.innerHTML = `
+    <div class="history-item">
+      <div class="history-meta">
+        <div><strong>Fetched:</strong> ${fetchedAt || "—"}</div>
+        ${score ? `<div><strong>Score:</strong> ${score}</div>` : ""}
+      </div>
+      ${textHash ? `<div class="muted"><strong>Text hash:</strong> ${textHash}</div>` : ""}
+      ${snippet ? `<div style="margin-top:8px;"><pre class="history-diff" style="max-height:150px;overflow:auto;">${snippet}</pre></div>` : ""}
+    </div>
+  `;
+}
+
+const HARD_FLAGS = new Set(["seniority_mismatch", "suspicious_short_text"]);
+
+const SOFT_FLAGS = new Set(["no_salary_stated"]);
+
+function hasHardFlags(v) {
+  const flags = (v.red_flags || []).map((x) => String(x.code || x || ""));
+  return flags.some((f) => HARD_FLAGS.has(f));
+}
+
+function passesFilter(v, minScore) {
+  const score = Number(v.score ?? 0);
+  return score >= minScore && !hasHardFlags(v);
+}
+
+function getRejectReason(v, minScore) {
+  const score = Number(v.score ?? 0);
+  const flags = (v.red_flags || []).map((x) => String(x.code || x || ""));
+  const hardHit = flags.find((f) => HARD_FLAGS.has(f));
+  if (hardHit) return hardHit;
+  if (score < minScore) return `score<${minScore}`;
+  return null;
+}
+
+function explainDecision(v, minScore) {
+  const score = Number(v.score ?? 0);
+  const flags = (v.red_flags || []).map((x) => String(x.code || x || ""));
+  const hardHit = flags.find((f) => HARD_FLAGS.has(f));
+  if (hardHit) return `REJECT: hard flag ${hardHit}`;
+  if (score < minScore) return `REJECT: score ${score} < ${minScore}`;
+  const softList = flags.filter((f) => SOFT_FLAGS.has(f));
+  const softSuffix = softList.length ? ` (${softList.join(", ")})` : "";
+  return `PASS: score ${score} ≥ ${minScore}${softSuffix}`;
+}
+
 function renderResults(items) {
   searchResults = items || [];
+  const mode = uiState.viewMode || "learning";
+  const minScore = Number($("minScoreInput")?.value || 60) || 60;
+  const passed = (searchResults || []).filter((v) => passesFilter(v, minScore));
+  const rejected = (searchResults || []).filter((v) => !passesFilter(v, minScore));
+  const rows = mode === "filtering" ? passed : (searchResults || []).slice();
+
+  const total = searchResults.length;
+  const passedCount = passed.length;
+  const rejectedCount = rejected.length;
+  const passRatePct = total ? Math.round((passedCount / total) * 100) : 0;
+
+  const flagCounts = {};
+  searchResults.forEach((v) => {
+    (v.red_flags || []).forEach((f) => {
+      const code = String(f.code || f || "");
+      if (code) flagCounts[code] = (flagCounts[code] || 0) + 1;
+    });
+  });
+  const topFlags = Object.entries(flagCounts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([code, n]) => `${code} (${n})`);
+
+  const rejectedReasonCounts = {};
+  rejected.forEach((v) => {
+    const reason = getRejectReason(v, minScore);
+    if (reason) rejectedReasonCounts[reason] = (rejectedReasonCounts[reason] || 0) + 1;
+  });
+  const rejectedTop2Line = Object.entries(rejectedReasonCounts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 2)
+    .map(([reason, n]) => `${reason}:${n}`)
+    .join(", ");
+  const hardFlagsList = Array.from(HARD_FLAGS).join(", ");
+
+  const statsEl = $("searchStatsPanel");
+  if (statsEl) {
+    if (total === 0) {
+      statsEl.style.display = "none";
+    } else {
+      const passedCls = mode === "filtering" ? " stat-passed" : "";
+      const rejectedCls = mode === "filtering" ? " stat-rejected" : "";
+      statsEl.innerHTML = `
+        <span class="mode-pill-${mode}">${mode === "learning" ? "Learning" : "Filtering"}</span>
+        Min score: ${minScore} · Hard flags: ${escapeHtml(hardFlagsList)}
+        <br />
+        Total: ${total} · <span class="${passedCls}">Passed: ${passedCount}</span> · <span class="${rejectedCls}">Rejected: ${rejectedCount}</span>
+        · Pass rate: ${passRatePct}%
+        ${topFlags.length ? `<br />Top flags: ${escapeHtml(topFlags.join(", "))}` : ""}
+      `;
+      statsEl.style.display = "block";
+    }
+  }
+
   const tbody = $("resultsTbody");
   const noResults = $("noResults");
   if (!tbody) return;
   tbody.innerHTML = "";
-  if (noResults) noResults.style.display = (searchResults.length) ? "none" : "block";
+  if (noResults) noResults.style.display = (rows.length ? "none" : "block");
 
-  searchResults.forEach(v => {
+  rows.forEach((v) => {
+    const pass = passesFilter(v, minScore);
+    const rowClass = mode === "filtering" ? "result-row row-pass" : `result-row ${pass ? "row-pass" : "row-reject"}`;
+    const idNum = Number(v.id);
     const trackedById = getTrackedForRow(v);
-    const trackedByStateId = Array.isArray(uiState.trackedVacancyIds)
-      && uiState.trackedVacancyIds.includes(v.id);
+    const trackedByStateId =
+      Array.isArray(uiState.trackedVacancyIds) &&
+      uiState.trackedVacancyIds.includes(idNum);
     const tracked = trackedById || trackedByStateId;
     const score = v.score != null ? Number(v.score) : "";
     const flagsHtml = renderRedFlagBadges(v.red_flags || []);
+    const explain = mode === "learning" ? `<div class="explain-decision">${escapeHtml(explainDecision(v, minScore))}</div>` : "";
     const tr = document.createElement("tr");
-    tr.className = "result-row";
-    // сохраняем id строки для делегирования кликов (Details / Track)
-    tr.dataset.vacancyId = String(v.id);
+    tr.className = rowClass;
+    tr.setAttribute("data-vacancy-id", String(idNum));
     const urlCell = v.url
       ? `<a href="${escapeHtml(v.url)}" target="_blank" rel="noreferrer">link</a>`
       : "";
     const activeBadge = v.is_active ? `<span class="badge">yes</span>` : `<span class="badge">no</span>`;
-    const trackedBadge = tracked ? `<span class="badge badge-tracked">yes</span>` : `<span class="badge">no</span>`;
+    const trackedBadge = tracked ? `<span class="badge badge-tracked">yes</span>` : `<span class="badge badge-off">no</span>`;
     tr.innerHTML = `
       <td>${escapeHtml(v.title || "")}</td>
       <td>${escapeHtml(v.source || "")}</td>
@@ -330,24 +695,24 @@ function renderResults(items) {
       <td>${activeBadge}</td>
       <td class="tracked-badge-cell">${trackedBadge}</td>
       <td class="score-cell">${score !== "" ? score : "—"}</td>
-      <td class="flags-cell">${flagsHtml || "—"}</td>
+      <td class="flags-cell">${flagsHtml || "—"}${explain}</td>
       <td class="actions-cell">
-        <button type="button" class="rowAnalyzeBtn btn btn-sm secondary" data-id="${v.id}" data-label="Analyze">Analyze</button>
+        <button type="button" class="rowAnalyzeBtn btn btn-sm secondary" data-id="${idNum}" data-label="Analyze">Analyze</button>
         <span class="track-btn-wrap track-wrap-track${tracked ? " hidden" : ""}">
           <button
             type="button"
-            class="trackBtn btn btn-sm"
+            class="trackBtn btn btn-sm btn-green"
             data-action="toggle-track"
-            data-id="${v.id}"
+            data-id="${idNum}"
             data-track="true"
           >Track</button>
         </span>
         <span class="track-btn-wrap track-wrap-untrack${!tracked ? " hidden" : ""}">
           <button
             type="button"
-            class="trackBtn btn btn-ghost btn-sm"
+            class="trackBtn btn btn-ghost btn-sm btn-red"
             data-action="toggle-track"
-            data-id="${v.id}"
+            data-id="${idNum}"
             data-track="false"
           >Untrack</button>
         </span>
@@ -356,30 +721,56 @@ function renderResults(items) {
     tbody.appendChild(tr);
   });
 
-  // если есть отложенное восстановление Details по selectedVacancyId
-  if (window.__pendingDetailsId != null) {
-    const id = window.__pendingDetailsId;
-    const v = searchResults.find(x => String(x.id) === String(id));
-    if (v) {
-      openDetailsTab(v, { setActive: false });
-      window.__pendingDetailsId = null;
+  // Rejected block (Filtering only)
+  const rejectedEl = $("rejectedBlock");
+  if (rejectedEl) {
+    if (mode !== "filtering" || rejectedCount === 0) {
+      rejectedEl.style.display = "none";
+      rejectedEl.innerHTML = "";
     } else {
-      // если в текущих результатах вакансии нет, попробуем догрузить её по API
-      fetch(`${API_V1}/vacancies/${encodeURIComponent(id)}`)
-        .then(res => res.ok ? res.json() : null)
-        .then(data => {
-          if (!data) return;
-          openDetailsTab(data, { setActive: false });
-          window.__pendingDetailsId = null;
-        })
-        .catch(() => {
-          // не ломаем UI, если не удалось догрузить вакансию
+      rejectedEl.style.display = "block";
+      const showFirst = 5;
+      const rejectedPreview = rejected.slice(0, showFirst);
+      const rejectedListHtml = rejectedPreview
+        .map(
+          (v) =>
+            `<div class="rejected-item"><strong>${escapeHtml((v.title || "").slice(0, 60))}</strong> — ${escapeHtml(explainDecision(v, minScore))}</div>`
+        )
+        .join("");
+      const summaryLine = `Rejected: ${rejectedCount}${rejectedTop2Line ? ` (${escapeHtml(rejectedTop2Line)})` : ""}.`;
+      rejectedEl.innerHTML = `
+        <div class="rejected-header">
+          <span class="rejected-title">Rejected (${rejectedCount})</span>
+          <button type="button" class="btn btn-sm rejected-toggle" data-action="toggle-rejected">Show</button>
+        </div>
+        <div class="rejected-summary">${summaryLine}</div>
+        <div class="rejected-list hidden">
+          ${rejectedListHtml}
+        </div>
+      `;
+      const toggleBtn = rejectedEl.querySelector(".rejected-toggle");
+      const listDiv = rejectedEl.querySelector(".rejected-list");
+      if (toggleBtn && listDiv) {
+        toggleBtn.addEventListener("click", () => {
+          const isHidden = listDiv.classList.contains("hidden");
+          listDiv.classList.toggle("hidden", !isHidden);
+          toggleBtn.textContent = isHidden ? "Hide" : "Show";
         });
+      }
     }
   }
+
 }
 
 async function analyzeVacancyById(id) {
+  // помечаем, для какой вакансии сейчас хотим анализ,
+  // и сбрасываем следы прошлого анализа, чтобы не считать это повтором,
+  // пока пользователь явно не нажал Analyze для этой вакансии
+  uiState.analyzeVacancyId = id;
+  uiState.analyzeTextHash = null;
+  uiState.analyzeLastAnalyzedVacancyId = null;
+  uiState.analyzeResult = null;
+
   const res = await fetch(api(`/search/${id}/analyze`), { method: "POST" });
   if (!res.ok) {
     const t = await res.text();
@@ -406,6 +797,9 @@ async function analyzeVacancyById(id) {
     reason: data.reason,
     red_flags: job.red_flags,
   };
+
+  // запоминаем, для какой вакансии последний успешный анализ
+  uiState.analyzeLastAnalyzedVacancyId = id;
 
   // перерисовать таблицу (обновятся Score и Flags)
   renderResults(searchResults);
@@ -448,9 +842,7 @@ async function onSearch() {
     });
     const items = Array.isArray(data) ? data : (data?.items || []);
 
-    // сохраняем результаты поиска в uiState для восстановления после F5
-    patchState({ lastSearchResults: items });
-
+    patchState({ lastSearchResults: items, activeView: "search" });
     renderResults(items);
   } catch (err) {
     showError("searchError", err.message);
@@ -614,15 +1006,16 @@ async function openDetailsById(vacancyId) {
 }
 
 async function loadUpdates() {
-  const res = await fetch(`${API_V1}/track/updates`);
-  if (!res.ok) throw new Error(`Updates failed: ${res.status}`);
-  const data = await res.json();
-
-  const changedOnly = $("updatesChangedOnly")?.checked;
-  const raw = data?.items ?? [];
-  const items = changedOnly ? raw.filter(x => x.changed) : raw;
-
-  renderUpdates(items);
+  const res = await fetch(`${API_V1}/track/active`);
+  if (!res.ok) throw new Error(`Active failed: ${res.status}`);
+  const items = await res.json(); // это массив
+  renderUpdates(items.map(x => ({
+    vacancy_id: x.vacancy_id,
+    title: x.title,
+    changed: false,
+    changed_at: x.created_at ? String(x.created_at) : null,
+    diff_preview: null,
+  })));
 }
 
 async function refreshUpdates() {
@@ -640,27 +1033,72 @@ async function refreshUpdates() {
 
 async function syncTrackedActive() {
   try {
-    const list = await apiFetch(`${API_V1}/track/active`, { method: "GET" });
-    const hashes = [];
+    const res = await fetch(`${API_V1}/track/active`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    const list = await res.json();
     const ids = [];
-    // сбрасываем локальный trackedState и восстанавливаем по данным backend
-    Object.keys(trackedState).forEach(k => delete trackedState[k]);
-    (list || []).forEach(item => {
-      if (item && item.vacancy_id != null) {
-        trackedState[item.vacancy_id] = true;
-        ids.push(item.vacancy_id);
+    const hashes = [];
+
+    Object.keys(trackedState).forEach((k) => delete trackedState[k]);
+
+    (list || []).forEach((item) => {
+      if (item?.vacancy_id != null) {
+        const idNum = Number(item.vacancy_id);
+        trackedState[String(idNum)] = true;
+        ids.push(idNum);
       }
-      if (item && item.text_hash) {
-        hashes.push(item.text_hash);
-      }
+      if (item?.text_hash) hashes.push(item.text_hash);
     });
-    patchState({ trackedTextHashes: hashes, trackedVacancyIds: ids });
-    // перерисуем результаты, если уже загружены
-    if (searchResults && searchResults.length) {
-      renderResults(searchResults);
+
+    // Источник истины = backend. После успешного ответа полностью принимаем его (даже пустой список).
+    patchState({ trackedVacancyIds: ids, trackedTextHashes: hashes });
+    if (searchResults && searchResults.length) renderResults(searchResults);
+
+    // если сейчас открыт Details — перерисовать его, чтобы pill/кнопка обновились
+    if (normalizeView(uiState.activeView) === "details" && uiState.selectedVacancyId != null) {
+      const idNum = Number(uiState.selectedVacancyId);
+      try {
+        if (selectedVacancy && Number(selectedVacancy.id) === idNum) {
+          openDetailsTab(selectedVacancy, { setActive: true });
+        } else {
+          const v = await getVacancyForDetailsById(idNum);
+          selectedVacancy = v;
+          openDetailsTab(v, { setActive: true });
+        }
+      } catch (err) {
+        console.warn("syncTrackedActive -> refresh details failed", err);
+      }
     }
+
+    return { ok: true, ids };
   } catch (e) {
     console.error("Failed to sync tracked active", e);
+    // При ошибке — fallback на localStorage, не перетираем state
+    initTrackedStateFromUiState();
+    if (searchResults && searchResults.length) renderResults(searchResults);
+    return { ok: false, error: e };
+  }
+}
+
+async function bulkSetTracked(nextTracked) {
+  if (!Array.isArray(searchResults) || searchResults.length === 0) return;
+
+  showError("searchError", "");
+
+  try {
+    const res = await fetch(`${API_V1}/track/bulk`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tracked: nextTracked, only_active: false }),
+    });
+    if (!res.ok) throw new Error(await res.text() || `HTTP ${res.status}`);
+
+    await syncTrackedActive();
+    if (Array.isArray(searchResults)) renderResults(searchResults);
+  } catch (e) {
+    console.warn("bulkSetTracked failed", e);
+    showError("searchError", e.message || String(e));
   }
 }
 
@@ -711,9 +1149,9 @@ async function toggleTrackById(id, tracked, source = "search") {
         if (tracked && idx === -1) hashArr.push(textHash);
         if (!tracked && idx !== -1) hashArr.splice(idx, 1);
       }
-      const idArr = Array.isArray(uiState.trackedVacancyIds)
-        ? uiState.trackedVacancyIds.slice()
-        : [];
+      const idArr = (Array.isArray(uiState.trackedVacancyIds) ? uiState.trackedVacancyIds : [])
+        .map((id) => Number(id))
+        .filter(Number.isFinite);
       const idIdx = idArr.indexOf(idNum);
       if (tracked && idIdx === -1) idArr.push(idNum);
       if (!tracked && idIdx !== -1) idArr.splice(idIdx, 1);
@@ -728,9 +1166,29 @@ async function toggleTrackById(id, tracked, source = "search") {
       patchState({ activeView: "search" });
     }
 
-    // Перерисовываем только таблицу результатов (без смены вкладки и дополнительных запросов)
-    if (searchResults && searchResults.length) {
-      renderResults(searchResults);
+    updateRowTrackedUI(idNum, tracked);
+
+    if (tracked) {
+      uiState.updatesSince = "";
+      saveState?.();
+      if (uiState.activeView === "track" && typeof refreshUpdates === "function") {
+        try {
+          await refreshUpdates();
+        } catch (e) {
+          console.warn("Track -> refreshUpdates failed", e);
+        }
+      }
+    }
+
+    if (inDetails) {
+      try {
+        const v = await getVacancyForDetailsById(idNum);
+        selectedVacancy = v;
+        uiState.selectedVacancyId = v.id;
+        openDetailsTab(v, { setActive: true });
+      } catch (e) {
+        console.warn("Toggle -> cannot reload details", e);
+      }
     }
   } catch (err) {
     if (inDetails) showError("detailError", err.message || String(err));
@@ -764,24 +1222,8 @@ async function updateAnalyzeButtonState() {
   const ta = $("analyzeInput");
   if (!btn || !ta) return;
 
-  const current = (ta.value || "");
-  const hasText = current.trim().length > 0;
-
-  if (!hasText) {
-    btn.disabled = true;
-    return;
-  }
-
-  const seq = ++analyzeHashSeq;
-  const currentHash = await sha256Hex(current);
-
-  if (seq !== analyzeHashSeq) return;
-
-  // не блокировать кнопку из-за текста результата (Fit summary / Personalization)
-  const isResultText = current.includes("Fit summary") || current.includes("Personalization");
-  const isSame = uiState.analyzeLastHash && currentHash === uiState.analyzeLastHash && !isResultText;
-
-  btn.disabled = !!isSame || !!uiState.analyzeInFlight;
+  const text = (ta.value || "").trim();
+  btn.disabled = (text.length === 0) || !!uiState.analyzeInFlight;
 }
 
 function analyzeReset() {
@@ -797,6 +1239,126 @@ function analyzeReset() {
     resultEl.classList.add("hidden");
     resultEl.innerHTML = "";
   }
+}
+
+function parseReasonTags(reasonText) {
+  const s = String(reasonText || "");
+  const out = { cache: null, hard: [], warn: [], textChanged: null };
+
+  // cache: hit/miss
+  const mCache = s.match(/\bcache\s*:\s*(hit|miss)\b/i);
+  if (mCache) out.cache = mCache[1].toLowerCase();
+
+  // HARD: ...
+  const mHard = s.match(/\bHARD\s*:\s*([^\n\r]+)/i);
+  if (mHard && mHard[1]) {
+    out.hard = mHard[1].split(/[;,|]/).map(x => x.trim()).filter(Boolean);
+  }
+
+  // WARN: ...
+  const mWarn = s.match(/\bWARN\s*:\s*([^\n\r]+)/i);
+  if (mWarn && mWarn[1]) {
+    out.warn = mWarn[1].split(/[;,|]/).map(x => x.trim()).filter(Boolean);
+  }
+
+  // Text changed: yes/no (если где-то есть в тексте)
+  const mChanged = s.match(/\btext\s*changed\s*:\s*(yes|no)\b/i);
+  if (mChanged) out.textChanged = mChanged[1].toLowerCase();
+
+  return out;
+}
+
+function buildAnalyzeTopChips(r, reasonText) {
+  const chips = [];
+
+  // 1) Cache
+  const cacheHit = (r && (r.cache_hit === true || r.cache === "hit" || r.cache === true));
+  chips.push(`<span class="badge">${cacheHit ? "Cache: hit" : "Cache: miss"}</span>`);
+
+  // 2) Text changed
+  const textChanged = (r && (r.text_changed === true || r.changed === true));
+  chips.push(`<span class="badge">Text changed: ${textChanged ? "yes" : "no"}</span>`);
+
+  // 3) HARD/WARN из полей (если есть)
+  const hardList = []
+    .concat(Array.isArray(r?.hard) ? r.hard : [])
+    .concat(Array.isArray(r?.hard_reject) ? r.hard_reject : [])
+    .map(x => String(x?.label ?? x).trim())
+    .filter(Boolean);
+
+  const warnList = []
+    .concat(Array.isArray(r?.warn) ? r.warn : [])
+    .map(x => String(x?.label ?? x).trim())
+    .filter(Boolean);
+
+  // 4) HARD/WARN fallback: по reasonText (если ты туда раньше писал маркеры)
+  // поддержит варианты: "HARD: seniority", "WARN: english B2+"
+  const rt = String(reasonText || "");
+  const hardFromReason = (rt.match(/HARD:\s*([^\n\r]+)/gi) || [])
+    .map(s => s.replace(/^HARD:\s*/i, "").trim())
+    .filter(Boolean);
+  const warnFromReason = (rt.match(/WARN:\s*([^\n\r]+)/gi) || [])
+    .map(s => s.replace(/^WARN:\s*/i, "").trim())
+    .filter(Boolean);
+
+  const hardAll = [...new Set([...hardList, ...hardFromReason])];
+  const warnAll = [...new Set([...warnList, ...warnFromReason])];
+
+  // 5) HARD/WARN fallback: по red_flags code (минимально полезный маппинг)
+  const flags = Array.isArray(r?.red_flags) ? r.red_flags : [];
+  const codes = flags.map(f => String(f?.code ?? f?.label ?? f ?? "")).filter(Boolean);
+
+  function pushHard(label) {
+    if (!hardAll.includes(label)) hardAll.push(label);
+  }
+  function pushWarn(label) {
+    if (!warnAll.includes(label)) warnAll.push(label);
+  }
+
+  if (codes.includes("senior_only") || codes.includes("seniority_mismatch")) pushHard("seniority");
+  if (codes.includes("experience_3y_plus") || codes.includes("years_3_plus")) pushHard("3+ years");
+  if (codes.includes("english_b2_plus") || codes.includes("english_required_b2")) pushWarn("english B2+");
+
+  hardAll.forEach(x => chips.push(`<span class="badge badge-bad">HARD: ${escapeHtml(x)}</span>`));
+  warnAll.forEach(x => chips.push(`<span class="badge badge-warn">WARN: ${escapeHtml(x)}</span>`));
+
+  // 6) FIT count (если ты хочешь "сколько подходит")
+  // Логика простая: подходит = нет HARD и score >= 70
+  const scoreNum = Number(r?.score);
+  const fit = (hardAll.length === 0) && Number.isFinite(scoreNum) && scoreNum >= 70;
+  chips.push(`<span class="badge ${fit ? "badge-ok" : ""}">FIT: ${fit ? "yes" : "no"}</span>`);
+
+  return `<div class="analyze-status-chips">${chips.join("")}</div>`;
+}
+
+function detectSignals(text) {
+  const t = String(text || "").toLowerCase();
+
+  const hard = [];
+  const warn = [];
+
+  // HARD: senior/lead + опыт 3+ years
+  if (/\b(senior|lead|principal|staff|tech lead|team lead|engineering manager|head of)\b/.test(t)) {
+    hard.push("seniority");
+  }
+
+  // 3+ years / 4+ / 5+ (и варианты)
+  if (/\b(3\+|4\+|5\+)\s*(years|yrs)\b/.test(t) || /\b(at least|minimum|over)\s*(3|4|5)\s*(years|yrs)\b/.test(t)) {
+    hard.push("3+ years");
+  }
+
+  // WARN: English B2/C1/Fluent/Advanced
+  if (/\b(english)\s*(b2|c1)\b/.test(t) || /\b(fluent|advanced)\s+english\b/.test(t)) {
+    warn.push("english b2+");
+  }
+
+  return { hard, warn };
+}
+
+function computeFit(score, hardList) {
+  // "подходит" = нет HARD и score >= 70 (можешь поменять порог)
+  const s = Number(score);
+  return hardList.length === 0 && Number.isFinite(s) && s >= 70;
 }
 
 function renderAnalyzeResult(r) {
@@ -835,6 +1397,27 @@ function renderAnalyzeResult(r) {
     : `<div class="muted">No red flags</div>`;
 
   const reasonText = String(r.reason || "");
+  const topChipsHtml = buildAnalyzeTopChips(r, reasonText);
+
+  const mode = (uiState && uiState.viewMode) ? uiState.viewMode : "learning";
+
+  // берем текст для правил (лучше: то, что в textarea)
+  const srcText =
+    (uiState && uiState.analyzeText) ||
+    (($("analyzeInput") && $("analyzeInput").value) ? $("analyzeInput").value : "") ||
+    reasonText;
+
+  const sig = detectSignals(srcText);
+  const fitYes = computeFit(r.score, sig.hard);
+
+  // Эти бейджи показываем ТОЛЬКО в filtering
+  const filteringBadgesHtml = (mode === "filtering")
+    ? `
+      ${sig.hard.map(x => `<span class="badge badge-bad">HARD: ${escapeHtml(x)}</span>`).join("")}
+      ${sig.warn.map(x => `<span class="badge badge-warn">WARN: ${escapeHtml(x)}</span>`).join("")}
+      <span class="badge ${fitYes ? "badge-ok" : "badge-warn"}">FIT: ${fitYes ? "yes" : "no"}</span>
+    `
+    : "";
 
   // --- Personalization chips (как у тебя было)
   let personalizationItems = [];
@@ -897,7 +1480,11 @@ function renderAnalyzeResult(r) {
     <div class="analyze-section delta-box">
       <div class="delta-head">
         <strong>Delta</strong>
-        <span class="muted">base ${Math.round(baseScore)} → final ${escapeHtml(String(r.score ?? ""))}</span>
+        <span class="muted">
+          pre ${Math.round(baseScore)}
+          ${totalDelta >= 0 ? "+" : "−"} pers ${Math.abs(Math.round(totalDelta))}
+          = final ${escapeHtml(String(r.score ?? ""))}
+        </span>
       </div>
 
       <div class="delta-bar" title="${escapeHtml(deltaSummaryLine)}">
@@ -1003,30 +1590,15 @@ function renderAnalyzeResult(r) {
 
   // -------- Readability: Summary + Sections --------
 
-  // 1) Summary: score + why (1 строка) + badges
-  const firstReasonLine = (reasonText.split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0] || "");
-  const scoreWhy = whyLine ? String(whyLine) : firstReasonLine;
-  const scoreWhyShort = scoreWhy.length > 140 ? (scoreWhy.slice(0, 137) + "…") : scoreWhy;
-
-  // badges: cache (если есть) + text changed (если можем понять)
-  let cacheBadge = "";
-  const cacheHit =
-    (r && (r.cache_hit === true || r.cacheHit === true)) ||
-    (r.meta && (r.meta.cache_hit === true || r.meta.cacheHit === true));
-  const cacheMiss =
-    (r && (r.cache_hit === false || r.cacheHit === false)) ||
-    (r.meta && (r.meta.cache_hit === false || r.meta.cacheHit === false));
-  if (cacheHit) cacheBadge = `<span class="badge">Cache: hit</span>`;
-  else if (cacheMiss) cacheBadge = `<span class="badge">Cache: miss</span>`;
-
-  // попытка определить changed: compare last analyzeTextHash vs result hash (если совпадает по смыслу)
-  let changedBadge = "";
-  const resTextOnlyHash = String(r.text_only_hash || r.textOnlyHash || "");
-  const resHashForCompare = resTextOnlyHash || textHash; // fallback
-  const lastHash = uiState && uiState.analyzeTextHash ? String(uiState.analyzeTextHash) : "";
-  if (lastHash && resHashForCompare) {
-    const same = lastHash === resHashForCompare;
-    changedBadge = `<span class="badge ${same ? "" : "badge-warn"}">Text changed: ${same ? "no" : "yes"}</span>`;
+  // 1) Summary: score + why (1 строка) + top chips
+  // Добавляем filtering badges внутрь существующего контейнера из topChipsHtml
+  let chipsHtml = topChipsHtml || "";
+  if (mode === "filtering" && filteringBadgesHtml && chipsHtml.includes("analyze-status-chips")) {
+    // Заменяем закрывающий тег на filtering badges + закрывающий тег
+    chipsHtml = chipsHtml.replace("</div>", `${filteringBadgesHtml}</div>`);
+  } else if (mode === "filtering" && filteringBadgesHtml) {
+    // Если контейнера нет, создаем новый
+    chipsHtml = `<div class="analyze-status-chips">${filteringBadgesHtml}</div>`;
   }
 
   const summaryHtml = `
@@ -1036,11 +1608,8 @@ function renderAnalyzeResult(r) {
           <span class="score-badge ${cls}">${escapeHtml(String(r.score ?? ""))}</span>
           <span class="score-tag ${cls}">${escapeHtml(scoreLabel)}</span>
         </div>
-        ${scoreWhyShort ? `<div class="score-why muted">${escapeHtml(scoreWhyShort)}</div>` : ""}
-        <div class="analyze-badges">
-          ${cacheBadge}
-          ${changedBadge}
-        </div>
+        ${whyLine ? `<div class="score-why muted">${escapeHtml(whyLine)}</div>` : ""}
+        ${chipsHtml}
       </div>
       <div class="analyze-summary-right">
         <span class="muted">flags: <strong>${flagsCount}</strong></span>
@@ -1237,7 +1806,7 @@ function initAnalyze() {
   const cleanBtn = $("analyzeCleanBtn");
   if (cleanBtn) {
     cleanBtn.addEventListener("click", () => {
-      const ta = $("analyzeInput");
+      const ta = document.querySelector("#tab-analyze #analyzeInput");
       if (!ta) return;
 
       const cleaned = getCleanAnalyzeText();
@@ -1314,39 +1883,6 @@ function onSaveProfile() {
     });
 }
 
-// Отложенное восстановление Details по selectedVacancyId
-async function rehydrateDetailsOnLoad() {
-  if (uiState.activeView !== "details") return;
-  if (uiState.selectedVacancyId == null) return;
-  const id = uiState.selectedVacancyId;
-  try {
-    // 1) Подтягиваем актуальный список tracked-вакансий
-    const trackList = await apiFetch(`${API_V1}/track/active`, { method: "GET" });
-    const trackedIds = new Set(
-      (trackList || [])
-        .map(item => item && item.vacancy_id)
-        .filter(v => v != null)
-        .map(v => String(v))
-    );
-
-    // 2) Подтягиваем саму вакансию с последним анализом
-    const vac = await apiFetch(`${API_V1}/vacancies/${encodeURIComponent(id)}`, {
-      method: "GET",
-    });
-    if (!vac) return;
-
-    // 3) Проставляем флаг tracked, если id есть в списке
-    if (trackedIds.has(String(vac.id))) {
-      vac.tracked = true;
-    }
-
-    // 4) Вызываем полноценный рендер Details, не меняя activeView (setActive=false)
-    openDetailsTab(vac, { setActive: false });
-  } catch {
-    // не ломаем UI, если не удалось догрузить вакансию
-  }
-}
-
 document.addEventListener("DOMContentLoaded", () => {
   // 0) Чистим legacy-ключи, чтобы единственным источником правды был LS_KEY
   try {
@@ -1374,37 +1910,38 @@ document.addEventListener("DOMContentLoaded", () => {
     uiState.activeView = "search";
   }
 
-  // 2) Рендерим Details из состояния (или плейсхолдер) как fallback
-  openDetailsTab(null);
+  initTrackedStateFromUiState();
 
-  // 3) Если есть сохранённые результаты поиска — восстановим таблицу до любых ручных действий
-  if (Array.isArray(uiState.lastSearchResults) && uiState.lastSearchResults.length) {
-    searchResults = uiState.lastSearchResults.slice();
-    // перед отрисовкой сразу синхронизируем tracked (trackedVacancyIds заполнятся в syncTrackedActive)
-    syncTrackedActive()
-      .then(() => {
-        renderResults(searchResults);
-      })
-      .catch(() => {
-        renderResults(searchResults);
-      });
-  }
+  (async () => {
+    renderViewModeToggles();
+    initTabs();
+    initAnalyze();
 
-  initTabs();
-  initAnalyze();
+    const logicalView = normalizeView(uiState.activeView || "search");
+    patchState({ activeView: logicalView });
+    switchTab(`tab-${logicalView}`, { persist: false });
+    if (logicalView === "profile") onLoadProfile();
 
-  // нормализация activeView: только из uiState, без legacy-ключей
-  const logicalView = normalizeView(uiState.activeView || "search");
-  const savedTab = `tab-${logicalView}`;
-  patchState({ activeView: logicalView });
+    await syncTrackedActive().catch(() => initTrackedStateFromUiState());
 
-  // восстановление вкладки и полей (DOM id формата tab-*)
-  switchTab(savedTab, { persist: false });
-  const tabId = savedTab;
-  if (tabId === "tab-profile") onLoadProfile();
-  // при старте не затираем Details, если selectedVacancy ещё нет: детализацию дорендерит rehydrateDetailsOnLoad
+    if (Array.isArray(uiState.lastSearchResults)) {
+      searchResults = uiState.lastSearchResults.slice();
+      renderResults(searchResults);
+    }
 
-  // восстановление инпутов
+    if (logicalView === "details" && uiState.selectedVacancyId != null) {
+      try {
+        const v = await getVacancyForDetailsById(Number(uiState.selectedVacancyId));
+        selectedVacancy = v;
+        openDetailsTab(v, { setActive: false });
+      } catch {
+        openDetailsTab(null);
+      }
+    } else {
+      openDetailsTab(null);
+    }
+
+    // восстановление инпутов
   if ($("keywordsInput") && uiState.keywords) {
     $("keywordsInput").value = uiState.keywords;
   }
@@ -1415,11 +1952,11 @@ document.addEventListener("DOMContentLoaded", () => {
     $("analyzeFirstN").value = String(uiState.analyzeFirstN);
   }
 
-  // Restore Analyze state (после инициализации вкладки)
+  // Restore Analyze state (после инициализации вкладки). Textarea всегда отражает uiState.analyzeText
   try {
-    const analyzeInputEl = $("analyzeInput");
-    if (uiState.analyzeText && analyzeInputEl) {
-      analyzeInputEl.value = uiState.analyzeText;
+    const analyzeInputEl = document.querySelector("#tab-analyze #analyzeInput");
+    if (analyzeInputEl) {
+      analyzeInputEl.value = uiState.analyzeText || "";
     }
     if (uiState.analyzeResult) {
       renderAnalyzeResult(uiState.analyzeResult);
@@ -1429,11 +1966,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   } catch {
     // не ломаем UI при ошибке ре-гидратации Analyze
-  }
-
-  // если есть сохранённый selectedVacancyId, откроем Details после первой отрисовки результатов
-  if (uiState.selectedVacancyId != null) {
-    window.__pendingDetailsId = uiState.selectedVacancyId;
   }
 
   const tbody = $("resultsTbody");
@@ -1500,6 +2032,29 @@ document.addEventListener("DOMContentLoaded", () => {
   );
 
   document.addEventListener("click", async (e) => {
+    // Row click -> Details (игнорируем клики по кнопкам/ссылкам)
+    const isAction = e.target.closest("button, a, .rowAnalyzeBtn, .trackBtn");
+    if (!isAction) {
+      const tr = e.target.closest('tr[data-vacancy-id]');
+      if (tr) {
+        const id = tr.getAttribute("data-vacancy-id"); // важно: читаем атрибут, не dataset
+        console.log("ROW CLICK -> Details id =", id);
+        if (!id) return;
+        try {
+          const v = await getVacancyForDetailsById(id);
+          selectedVacancy = v;
+          uiState.selectedVacancyId = Number(id);
+          openDetailsTab(v);
+          switchTab("details");
+          saveState?.();
+        } catch (err) {
+          console.error("getVacancyForDetailsById failed", err);
+          showError?.("searchError", String(err?.message || err));
+        }
+        return;
+      }
+    }
+
     const rowAnalyzeBtn = e.target.closest(".rowAnalyzeBtn");
     if (rowAnalyzeBtn) {
       const id = rowAnalyzeBtn.dataset.id;
@@ -1523,15 +2078,37 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const btn = e.target.closest(".trackBtn");
-    if (btn && btn.closest("#detailContent")) {
+    if (btn) {
       const id = btn.dataset.id;
-      const tracked = btn.dataset.track === "true";
-      await toggleTrackById(id, tracked, "details");
+      const next = btn.dataset.track === "true";
+      if (!id) return;
+
+      const v = (uiState.lastSearchResults || []).find(x => String(x.id) === String(id));
+      if (v) {
+        selectedVacancy = v;
+        uiState.selectedVacancyId = v.id;
+      }
+
+      await toggleTrackById(id, next, btn.closest("#detailContent") ? "details" : "search");
+
+      if (next) {
+        uiState.updatesSince = "";
+        saveState();
+      }
       return;
     }
   });
 
   if ($("searchBtn")) $("searchBtn").addEventListener("click", onSearch);
+  if ($("trackAllBtn")) $("trackAllBtn").addEventListener("click", () => bulkSetTracked(true));
+  if ($("untrackAllBtn")) $("untrackAllBtn").addEventListener("click", () => bulkSetTracked(false));
+
+  const minScoreInput = $("minScoreInput");
+  if (minScoreInput) {
+    minScoreInput.addEventListener("input", () => {
+      if (Array.isArray(searchResults)) renderResults(searchResults);
+    });
+  }
 
   const analyzeFirstNBtn = $("analyzeFirstNBtn");
   if (analyzeFirstNBtn) {
@@ -1577,6 +2154,5 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // 3) Rehydrate Details: если активна вкладка Details и есть selectedVacancyId — догружаем вакансию по API
-  rehydrateDetailsOnLoad();
+  })();
 });
