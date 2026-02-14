@@ -39,6 +39,13 @@
         <button type="button" class="btn btn-sm btn-green" id="trackAllBtn">Track all</button>
         <button type="button" class="btn btn-sm btn-red" id="untrackAllBtn">Untrack all</button>
       </div>
+      <div class="row" style="gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px;">
+        <span class="muted">Window:</span>
+        <button type="button" class="btn btn-small" data-srw="24h">24h</button>
+        <button type="button" class="btn btn-small" data-srw="3d">3d</button>
+        <button type="button" class="btn btn-small" data-srw="7d">7d</button>
+        <button type="button" class="btn btn-small" data-srw="30d">30d</button>
+      </div>
       <div class="row form-row analyze-first-row">
         <label for="analyzeFirstN">Analyze first</label>
         <input id="analyzeFirstN" type="number" min="1" max="100" class="input input-narrow" value="20" />
@@ -77,6 +84,7 @@
         <div class="history-header">
           <strong>History</strong>
           <button type="button" class="btn btn-small" id="detailsHistoryRefreshBtn">Refresh</button>
+          <button type="button" class="btn btn-small" id="detailsHistoryToggleBtn">Show all</button>
         </div>
         <div id="detailsHistoryBox" class="muted" style="margin-top:8px;">No history loaded</div>
       </div>
@@ -123,6 +131,10 @@
         <label>
           <input type="checkbox" id="updatesTrackedOnly" />
           Track only
+        </label>
+        <label class="checkbox">
+          <input type="checkbox" id="updatesGrouped" />
+          Grouped
         </label>
       </div>
       <div class="row" style="gap:8px; align-items:center; flex-wrap:wrap;">

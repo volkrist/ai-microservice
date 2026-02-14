@@ -34,6 +34,7 @@ let uiState = {
   updatesGrouped: true,
   searchWindow: "24h",
   vacancyStates: [],
+  detailsHistoryShowAll: false,
 };
 
 function loadState() {
@@ -259,16 +260,26 @@ async function loadVacancyStates() {
   return items;
 }
 
+function updateHistoryToggleBtn() {
+  const btn = $("detailsHistoryToggleBtn");
+  if (!btn) return;
+  btn.textContent = uiState.detailsHistoryShowAll ? "Show less" : "Show all";
+}
+
 function renderDetailsHistoryList(items) {
   const box = $("detailsHistoryBox");
   if (!box) return;
 
-  if (!items || items.length === 0) {
+  const all = items || [];
+  const showAll = !!uiState.detailsHistoryShowAll;
+  const visible = showAll ? all : all.slice(0, 5);
+
+  if (visible.length === 0) {
     box.innerHTML = `<div class="muted">No history</div>`;
     return;
   }
 
-  const rows = items.map((it) => {
+  const rows = visible.map((it) => {
     const vid = Number(it.version_id);
     const when = it.created_at ? formatDate(it.created_at) : "";
     const changed = it.changed ? "changed" : "base";
@@ -319,6 +330,7 @@ async function loadDetailsHistory(vacancyId) {
   if (box) box.innerHTML = `<div class="muted">Loading...</div>`;
   try {
     const items = await apiGetJson(`${API_V1}/track/${vacancyId}/history`);
+    patchState({ detailsHistoryItems: items });
     renderDetailsHistoryList(items);
   } catch (e) {
     if (box) box.innerHTML = `<div class="muted">History error: ${escapeHtml(String(e.message || e))}</div>`;
@@ -2336,6 +2348,13 @@ document.addEventListener("DOMContentLoaded", () => {
   $("detailsHistoryRefreshBtn")?.addEventListener("click", async () => {
     if (uiState?.selectedVacancyId) await loadDetailsHistory(uiState.selectedVacancyId);
   });
+  $("detailsHistoryToggleBtn")?.addEventListener("click", () => {
+    const next = !uiState.detailsHistoryShowAll;
+    patchState({ detailsHistoryShowAll: next });
+    updateHistoryToggleBtn();
+    if (uiState.detailsHistoryItems) renderDetailsHistoryList(uiState.detailsHistoryItems);
+  });
+  updateHistoryToggleBtn();
   $("diffModalCloseBtn")?.addEventListener("click", hideDiffModal);
   $("diffModalBackdrop")?.addEventListener("click", (e) => {
     if (e.target === $("diffModalBackdrop")) hideDiffModal();
