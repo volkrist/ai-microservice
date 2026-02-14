@@ -1,15 +1,26 @@
 ---
-description: Разработка только в hrb worktree; все изменения вноси только здесь
+description: Гайд по проекту — писать код только в hrb, запуск API из Desktop / UI из hrb, маленькие шаги и коммиты
 alwaysApply: true
 ---
 
-# Правило: разработка только в hrb
+# Гайд по проекту — выполняй как написано, железно
 
-**Важно и постоянно.**
+## 1) Где мы пишем код
 
-- **Рабочая директория:** `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb`
-- **Ветка:** `hrb-main` (источник истины для разработки)
-- **Правило:** Вся разработка ведётся в hrb. Все изменения кода делай **только здесь** (в этом worktree). Не вноси правки в основной репо (Desktop `ai-microservice`), кроме мерджа из hrb когда пользователь попросит.
-- **Источник истины:** hrb — единственное место для разработки; потом при необходимости мердж в main.
+Только здесь (worktree hrb): `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\`
 
-**Запомни: разработка в hrb, все изменения только здесь.**
+UI-файлы: `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\app\web\` — app.js, index.html, styles.css
+
+Backend-файлы: `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\app\api\...`, `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\app\db\...`
+
+Desktop-репо НЕ редактируем. `C:\Users\Volkr\Desktop\ai-microservice` — только merge/push.
+
+## 2) Где мы запускаем
+
+API: из Desktop — `C:\Users\Volkr\Desktop\ai-microservice` → python run_api.py
+
+UI: из hrb (venv из Desktop) — `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb` → activate venv → python run_ui.py
+
+## 3) Как делаем изменения
+
+Каждый шаг = маленький, проверяемый. Перед правкой: cd в hrb, git status (должно быть чисто или понятно что изменено). После шага: проверка в браузере, затем git add конкретные файлы, git commit -m "ui: что сделал". Если сломал: git restore --staged . ; git restore . (или откат конкретного файла).
