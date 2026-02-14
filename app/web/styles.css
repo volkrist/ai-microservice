@@ -1439,3 +1439,8 @@ h2 {
   font-size: 12px;
   line-height: 1.4;
 }
+
+.btn-primary {
+  border-color: rgba(255,255,255,0.35);
+  background: rgba(255,255,255,0.10);
+}

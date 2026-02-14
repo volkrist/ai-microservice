@@ -29,6 +29,8 @@ let uiState = {
   analyzeTextHash: null,
   analyzeLastHash: null,
   analyzeLastAnalyzedVacancyId: null,
+  updatesWindow: "24h",
+  updatesPinned: [],
 };
 
 function loadState() {
@@ -187,6 +189,34 @@ function fmtStats(diffStats) {
 function fmtDelta(n) {
   if (typeof n !== "number") return "";
   return n > 0 ? `+${n}` : `${n}`;
+}
+
+function windowToMs(w) {
+  if (w === "24h") return 24 * 60 * 60 * 1000;
+  if (w === "3d") return 3 * 24 * 60 * 60 * 1000;
+  if (w === "7d") return 7 * 24 * 60 * 60 * 1000;
+  if (w === "30d") return 30 * 24 * 60 * 60 * 1000;
+  return 24 * 60 * 60 * 1000;
+}
+
+function parseWhen(it) {
+  const s = it.changed_at || it.at || "";
+  const t = Date.parse(s);
+  return Number.isFinite(t) ? t : 0;
+}
+
+function isPinnedVacancy(id) {
+  const arr = uiState?.updatesPinned || [];
+  return arr.includes(Number(id));
+}
+
+function togglePinnedVacancy(id) {
+  const vid = Number(id);
+  uiState.updatesPinned = uiState.updatesPinned || [];
+  const i = uiState.updatesPinned.indexOf(vid);
+  if (i >= 0) uiState.updatesPinned.splice(i, 1);
+  else uiState.updatesPinned.push(vid);
+  patchState({ updatesPinned: uiState.updatesPinned });
 }
 
 async function apiGetJson(url) {
@@ -935,6 +965,8 @@ function renderUpdates(items) {
       : `<span class="pill">base</span>`;
 
     const vid = String(it.vacancy_id);
+    const pinned = isPinnedVacancy(vid);
+    const pinText = pinned ? "Pinned" : "Pin";
 
     return `
       <div class="update-row">
@@ -946,6 +978,7 @@ function renderUpdates(items) {
         </div>
         <div class="update-right">
           ${pillHtml}
+          <button type="button" class="btn btn-small" data-pin="${escapeHtml(vid)}">${pinText}</button>
           <button type="button" class="btn btn-small" data-open="${escapeHtml(vid)}">Open Details</button>
         </div>
       </div>
@@ -964,6 +997,23 @@ function renderUpdates(items) {
       const id = btn.getAttribute("data-open");
       if (id) openDetailsById(Number(id));
     });
+  });
+
+  el.querySelectorAll("button[data-pin]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-pin");
+      if (!id) return;
+      togglePinnedVacancy(Number(id));
+      await refreshUpdates();
+    });
+  });
+}
+
+function highlightUpdatesWindowButtons() {
+  const w = uiState?.updatesWindow || "24h";
+  document.querySelectorAll("button[data-upw]").forEach((b) => {
+    const isOn = b.getAttribute("data-upw") === w;
+    b.classList.toggle("btn-primary", isOn);
   });
 }
 
@@ -1018,16 +1068,31 @@ async function loadUpdates() {
     items = items.filter((x) => !!x.tracked || !!x.active);
   }
 
-  // changed сверху, затем по времени (если есть)
-  items.sort((a, b) => {
+  const now = Date.now();
+  const w = uiState?.updatesWindow || "24h";
+  const ms = windowToMs(w);
+
+  let filtered = items.filter((it) => {
+    const t = parseWhen(it);
+    if (!t) return true;
+    return (now - t) <= ms;
+  });
+
+  const pinnedSet = new Set((uiState?.updatesPinned || []).map(Number));
+  const pinnedItems = items.filter((it) => pinnedSet.has(Number(it.vacancy_id)));
+  const map = new Map();
+  [...pinnedItems, ...filtered].forEach((it) => map.set(Number(it.vacancy_id), it));
+  filtered = Array.from(map.values());
+
+  filtered.sort((a, b) => {
     const c = Number(!!b.changed) - Number(!!a.changed);
     if (c !== 0) return c;
-    const ta = Date.parse(a.changed_at || a.at || "") || 0;
-    const tb = Date.parse(b.changed_at || b.at || "") || 0;
+    const ta = parseWhen(a);
+    const tb = parseWhen(b);
     return tb - ta;
   });
 
-  renderUpdates(items);
+  renderUpdates(filtered);
 }
 
 async function refreshUpdates() {
@@ -2157,6 +2222,16 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("refreshUpdatesBtn")) $("refreshUpdatesBtn").addEventListener("click", refreshUpdates);
   $("updatesChangedOnly")?.addEventListener("change", refreshUpdates);
   $("updatesTrackedOnly")?.addEventListener("change", refreshUpdates);
+  document.querySelectorAll("button[data-upw]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const w = btn.getAttribute("data-upw");
+      if (!w) return;
+      patchState({ updatesWindow: w });
+      await refreshUpdates();
+      highlightUpdatesWindowButtons();
+    });
+  });
+  highlightUpdatesWindowButtons();
   $("detailsHistoryRefreshBtn")?.addEventListener("click", async () => {
     if (uiState?.selectedVacancyId) await loadDetailsHistory(uiState.selectedVacancyId);
   });
