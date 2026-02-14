@@ -896,7 +896,7 @@ function renderUpdates(items) {
 
     const pillHtml = it.changed
       ? `<span class="pill pill-warn">changed</span>`
-      : `<span class="pill">no</span>`;
+      : `<span class="pill">base</span>`;
 
     const vid = String(it.vacancy_id);
 
@@ -916,7 +916,12 @@ function renderUpdates(items) {
     `;
   }).join("");
 
-  el.innerHTML = rows || `<div class="muted">No updates</div>`;
+  const onlyChanged = $("updatesChangedOnly")?.checked;
+  el.innerHTML = rows || (
+    onlyChanged
+      ? `<div class="muted">No changed updates (yet)</div>`
+      : `<div class="muted">No updates</div>`
+  );
 
   el.querySelectorAll("button[data-open]").forEach(btn => {
     btn.addEventListener("click", () => {
@@ -967,7 +972,25 @@ async function loadUpdates() {
   const res = await fetch(`${API_V1}/track/updates`);
   if (!res.ok) throw new Error(`Updates failed: ${res.status}`);
   const data = await res.json();
-  const items = Array.isArray(data.items) ? data.items : [];
+  let items = Array.isArray(data.items) ? data.items : [];
+
+  const onlyChanged = $("updatesChangedOnly")?.checked;
+  if (onlyChanged) items = items.filter((x) => !!x.changed);
+
+  const trackOnly = $("updatesTrackedOnly")?.checked;
+  if (trackOnly && items.some((x) => x.tracked != null || x.active != null)) {
+    items = items.filter((x) => !!x.tracked || !!x.active);
+  }
+
+  // changed сверху, затем по времени (если есть)
+  items.sort((a, b) => {
+    const c = Number(!!b.changed) - Number(!!a.changed);
+    if (c !== 0) return c;
+    const ta = Date.parse(a.changed_at || a.at || "") || 0;
+    const tb = Date.parse(b.changed_at || b.at || "") || 0;
+    return tb - ta;
+  });
+
   renderUpdates(items);
 }
 
@@ -2096,6 +2119,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   if ($("refreshUpdatesBtn")) $("refreshUpdatesBtn").addEventListener("click", refreshUpdates);
+  $("updatesChangedOnly")?.addEventListener("change", refreshUpdates);
+  $("updatesTrackedOnly")?.addEventListener("change", refreshUpdates);
   if ($("btnLoadProfile")) $("btnLoadProfile").addEventListener("click", onLoadProfile);
   if ($("btnSaveProfile")) $("btnSaveProfile").addEventListener("click", onSaveProfile);
 
