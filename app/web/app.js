@@ -31,6 +31,8 @@ let uiState = {
   analyzeLastAnalyzedVacancyId: null,
   updatesWindow: "24h",
   updatesPinned: [],
+  searchWindow: "24h",
+  vacancyStates: [],
 };
 
 function loadState() {
@@ -199,6 +201,12 @@ function windowToMs(w) {
   return 24 * 60 * 60 * 1000;
 }
 
+function parseVacancyWhen(v) {
+  const s = v.published_at || v.fetched_at || v.changed_at || v.at || "";
+  const t = Date.parse(s);
+  return Number.isFinite(t) ? t : 0;
+}
+
 function parseWhen(it) {
   const s = it.changed_at || it.at || "";
   const t = Date.parse(s);
@@ -223,6 +231,15 @@ async function apiGetJson(url) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return await r.json();
+}
+
+async function loadVacancyStates() {
+  const res = await fetch(`${API_V1}/vacancies/states`);
+  if (!res.ok) throw new Error(`States failed: ${res.status}`);
+  const data = await res.json();
+  const items = Array.isArray(data.items) ? data.items : (Array.isArray(data) ? data : []);
+  patchState({ vacancyStates: items });
+  return items;
 }
 
 function renderDetailsHistoryList(items) {
@@ -537,6 +554,7 @@ async function markViewedIfPossible(v) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ viewed: true }),
     });
+    await loadVacancyStates();
   } catch {
     // не ломаем UI, если state недоступен
   }
@@ -684,19 +702,37 @@ function explainDecision(v, minScore) {
 
 function renderResults(items) {
   searchResults = items || [];
+  const now = Date.now();
+  const ms = windowToMs(uiState?.searchWindow || "24h");
+  const favById = new Set(
+    (uiState?.vacancyStates || []).filter((s) => s.favorite).map((s) => Number(s.vacancy_id))
+  );
+  const favByHash = new Set(
+    (uiState?.vacancyStates || []).filter((s) => s.favorite).map((s) => String(s.text_hash || ""))
+  );
+  const filtered = (items || []).filter((v) => {
+    const id = Number(v.id);
+    if (favById.has(id)) return true;
+    const th = String(v.text_hash || (v.analysis && v.analysis.text_hash) || "");
+    if (th && favByHash.has(th)) return true;
+    const t = parseVacancyWhen(v);
+    if (!t) return true;
+    return (now - t) <= ms;
+  });
+  const displayList = filtered;
   const mode = uiState.viewMode || "learning";
   const minScore = Number($("minScoreInput")?.value || 60) || 60;
-  const passed = (searchResults || []).filter((v) => passesFilter(v, minScore));
-  const rejected = (searchResults || []).filter((v) => !passesFilter(v, minScore));
-  const rows = mode === "filtering" ? passed : (searchResults || []).slice();
+  const passed = displayList.filter((v) => passesFilter(v, minScore));
+  const rejected = displayList.filter((v) => !passesFilter(v, minScore));
+  const rows = mode === "filtering" ? passed : displayList.slice();
 
-  const total = searchResults.length;
+  const total = displayList.length;
   const passedCount = passed.length;
   const rejectedCount = rejected.length;
   const passRatePct = total ? Math.round((passedCount / total) * 100) : 0;
 
   const flagCounts = {};
-  searchResults.forEach((v) => {
+  displayList.forEach((v) => {
     (v.red_flags || []).forEach((f) => {
       const code = String(f.code || f || "");
       if (code) flagCounts[code] = (flagCounts[code] || 0) + 1;
@@ -1993,6 +2029,7 @@ document.addEventListener("DOMContentLoaded", () => {
     renderViewModeToggles();
     initTabs();
     initAnalyze();
+    loadVacancyStates().catch(() => {});
 
     const logicalView = normalizeView(uiState.activeView || "search");
     patchState({ activeView: logicalView });
@@ -2179,6 +2216,23 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("searchBtn")) $("searchBtn").addEventListener("click", onSearch);
   if ($("trackAllBtn")) $("trackAllBtn").addEventListener("click", () => bulkSetTracked(true));
   if ($("untrackAllBtn")) $("untrackAllBtn").addEventListener("click", () => bulkSetTracked(false));
+
+  function highlightSearchWindowButtons() {
+    const w = uiState?.searchWindow || "24h";
+    document.querySelectorAll("button[data-srw]").forEach((b) => {
+      b.classList.toggle("btn-primary", b.getAttribute("data-srw") === w);
+    });
+  }
+  document.querySelectorAll("button[data-srw]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const w = btn.getAttribute("data-srw");
+      if (!w) return;
+      patchState({ searchWindow: w });
+      highlightSearchWindowButtons();
+      renderResults(uiState.lastSearchResults || []);
+    });
+  });
+  highlightSearchWindowButtons();
 
   const minScoreInput = $("minScoreInput");
   if (minScoreInput) {
