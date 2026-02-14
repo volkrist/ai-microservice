@@ -177,6 +177,18 @@ function escapeHtml(s) {
     .replace(/'/g, "&#039;");
 }
 
+function fmtStats(diffStats) {
+  if (!diffStats) return "";
+  const added = diffStats.added ?? diffStats.plus ?? 0;
+  const removed = diffStats.removed ?? diffStats.minus ?? 0;
+  return `+${added} / -${removed}`;
+}
+
+function fmtDelta(n) {
+  if (typeof n !== "number") return "";
+  return n > 0 ? `+${n}` : `${n}`;
+}
+
 async function getVacancyForDetailsById(id) {
   const idStr = String(id);
   const idNum = Number(id);
@@ -866,68 +878,27 @@ function renderUpdates(items) {
       ? `<span class="update-meta muted">${escapeHtml(formatDate(when))}</span>`
       : "";
 
+    const changed = it.changed ? "changed" : "base";
+    const stats = fmtStats(it.diff_stats);
+    const imp = it.impact;
+    const ds = imp?.delta_score ?? imp?.score_delta;
+    const df = imp?.delta_flags ?? (imp?.red_flags
+      ? (Array.isArray(imp.red_flags.added) ? imp.red_flags.added.length : 0) -
+        (Array.isArray(imp.red_flags.removed) ? imp.red_flags.removed.length : 0)
+      : undefined);
+
+    const extraText = [
+      changed,
+      stats ? stats : "",
+      (typeof ds === "number") ? `score ${fmtDelta(ds)}` : "",
+      (typeof df === "number") ? `flags ${fmtDelta(df)}` : ""
+    ].filter(Boolean).join(" • ");
+
     const pillHtml = it.changed
       ? `<span class="pill pill-warn">changed</span>`
       : `<span class="pill">no</span>`;
 
-    // --- diff mini (+/- and %) ---
-    const ds = it.diff_stats || null;
-    const diffMini = (it.changed && ds && typeof ds === "object")
-      ? `<span class="update-meta muted">+${Number(ds.added ?? 0)} / -${Number(ds.removed ?? 0)} • ${Math.round(Number(ds.ratio ?? 0) * 100)}%</span>`
-      : "";
-
-    // --- impact mini (score / flags / personalization) ---
-    const imp = it.impact || null;
-
-    let impactScoreHtml = "";
-    let impactFlagsHtml = "";
-    let impactPersHtml = "";
-
-    if (it.changed && imp && typeof imp === "object") {
-      const sd = Number(imp.score_delta ?? 0);
-      if (Number.isFinite(sd) && sd !== 0) {
-        impactScoreHtml = `<span class="update-meta ${sd > 0 ? "impact-pos" : "impact-neg"}">score ${sd > 0 ? "↑" : "↓"}${Math.abs(sd)}</span>`;
-      }
-
-      const rf = imp.red_flags || {};
-      const added = Array.isArray(rf.added) ? rf.added.length : 0;
-      const removed = Array.isArray(rf.removed) ? rf.removed.length : 0;
-
-      if (added) impactFlagsHtml += `<span class="update-meta impact-neg">+${added} flag</span>`;
-      if (removed) impactFlagsHtml += `<span class="update-meta impact-pos">-${removed} flag</span>`;
-
-      const pd = imp.personalization_delta || {};
-      if (pd && typeof pd === "object") {
-        const arr = Object.entries(pd)
-          .map(([k, v]) => [String(k), Number(v)])
-          .filter(([, v]) => Number.isFinite(v) && v !== 0)
-          .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
-          .slice(0, 2);
-
-        if (arr.length) {
-          impactPersHtml = arr.map(([k, v]) => {
-            const up = v > 0;
-            return `<span class="update-meta ${up ? "impact-pos" : "impact-neg"}">${escapeHtml(k)} ${up ? "↑" : "↓"}${Math.abs(v)}</span>`;
-          }).join("");
-        }
-      }
-    }
-
-    const impactMini = (impactScoreHtml || impactFlagsHtml || impactPersHtml)
-      ? `<div class="update-impact">${impactScoreHtml}${impactFlagsHtml}${impactPersHtml}</div>`
-      : "";
-
-    // --- diff preview toggle (only when changed + preview exists) ---
-    const hasPreview = it.changed && it.diff_preview && String(it.diff_preview).trim().length > 0;
     const vid = String(it.vacancy_id);
-
-    const diffBtnHtml = hasPreview
-      ? `<button type="button" class="btn btn-small btn-ghost" data-diff="${escapeHtml(vid)}">View diff</button>`
-      : "";
-
-    const diffBlockHtml = hasPreview
-      ? `<pre class="diff-pre hidden" data-diff-body="${escapeHtml(vid)}">${escapeHtml(String(it.diff_preview))}</pre>`
-      : "";
 
     return `
       <div class="update-row">
@@ -935,16 +906,13 @@ function renderUpdates(items) {
           <span class="update-id">#${escapeHtml(vid)}</span>
           ${titleHtml}
           ${whenHtml}
-          ${diffMini}
-          ${impactMini}
+          ${extraText ? `<span class="update-meta muted">${escapeHtml(extraText)}</span>` : ""}
         </div>
         <div class="update-right">
           ${pillHtml}
-          ${diffBtnHtml}
           <button type="button" class="btn btn-small" data-open="${escapeHtml(vid)}">Open Details</button>
         </div>
       </div>
-      ${diffBlockHtml}
     `;
   }).join("");
 
@@ -954,16 +922,6 @@ function renderUpdates(items) {
     btn.addEventListener("click", () => {
       const id = btn.getAttribute("data-open");
       if (id) openDetailsById(Number(id));
-    });
-  });
-
-  // toggle diff preview
-  el.querySelectorAll("button[data-diff]").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const id = btn.getAttribute("data-diff");
-      if (!id) return;
-      const pre = el.querySelector(`pre[data-diff-body="${CSS.escape(id)}"]`);
-      if (pre) pre.classList.toggle("hidden");
     });
   });
 }
@@ -1006,16 +964,11 @@ async function openDetailsById(vacancyId) {
 }
 
 async function loadUpdates() {
-  const res = await fetch(`${API_V1}/track/active`);
-  if (!res.ok) throw new Error(`Active failed: ${res.status}`);
-  const items = await res.json(); // это массив
-  renderUpdates(items.map(x => ({
-    vacancy_id: x.vacancy_id,
-    title: x.title,
-    changed: false,
-    changed_at: x.created_at ? String(x.created_at) : null,
-    diff_preview: null,
-  })));
+  const res = await fetch(`${API_V1}/track/updates`);
+  if (!res.ok) throw new Error(`Updates failed: ${res.status}`);
+  const data = await res.json();
+  const items = Array.isArray(data.items) ? data.items : [];
+  renderUpdates(items);
 }
 
 async function refreshUpdates() {
