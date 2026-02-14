@@ -1,12 +1,12 @@
 import os
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import get_db
 from app.db.repo import get_track_updates_with_versions, analysis_cache_key_raw
-from app.db.models import Vacancy, UserState
+from app.db.models import Vacancy, UserState, TrackedVacancyVersion
 
 router = APIRouter()
 
@@ -57,3 +57,63 @@ async def track_active(db: AsyncSession = Depends(get_db)):
             }
         )
     return out
+
+
+def _version_to_item(v: TrackedVacancyVersion) -> dict:
+    created = v.created_at.isoformat() if v.created_at else None
+    diff_stats = v.diff_stats or {}
+    added = diff_stats.get("added", diff_stats.get("plus", 0)) or 0
+    removed = diff_stats.get("removed", diff_stats.get("minus", 0)) or 0
+
+    return {
+        "version_id": v.id,
+        "created_at": created,
+        "changed": bool(v.diff_preview and v.diff_preview.strip()),
+        "diff_stats": {"added": added, "removed": removed, "plus": added, "minus": removed},
+        "impact": v.impact,
+        "diff_preview": v.diff_preview,
+    }
+
+
+@router.get("/track/{vacancy_id}/history")
+async def track_history(
+    vacancy_id: int,
+    limit: int = 50,
+    db: AsyncSession = Depends(get_db),
+):
+    q = (
+        select(TrackedVacancyVersion)
+        .where(TrackedVacancyVersion.vacancy_id == vacancy_id)
+        .order_by(TrackedVacancyVersion.created_at.desc())
+        .limit(limit)
+    )
+    res = await db.execute(q)
+    versions = res.scalars().all()
+    return [_version_to_item(v) for v in versions]
+
+
+@router.get("/track/version/{version_id}")
+async def track_version(
+    version_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    q = select(TrackedVacancyVersion).where(TrackedVacancyVersion.id == version_id)
+    res = await db.execute(q)
+    v = res.scalars().first()
+    if not v:
+        raise HTTPException(status_code=404, detail="Version not found")
+
+    unified = getattr(v, "unified_diff", None) or v.diff_preview or ""
+    return {
+        "id": v.id,
+        "vacancy_id": v.vacancy_id,
+        "created_at": v.created_at.isoformat() if v.created_at else None,
+        "text_only_hash": v.text_only_hash,
+        "text": v.text,
+        "diff_preview": v.diff_preview,
+        "unified_diff": unified,
+        "diff_unified": unified,
+        "diff": unified,
+        "diff_stats": v.diff_stats,
+        "impact": v.impact,
+    }
