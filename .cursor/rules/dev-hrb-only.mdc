@@ -1,5 +1,5 @@
 ---
-description: Гайд по проекту — писать код только в hrb, запуск API из Desktop / UI из hrb, маленькие шаги и коммиты
+description: Гайд по проекту — единственное место правок UI (hrb app/web), железная схема изменений и откат
 alwaysApply: true
 ---
 
@@ -9,18 +9,28 @@ alwaysApply: true
 
 Только здесь (worktree hrb): `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\`
 
-UI-файлы: `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\app\web\` — app.js, index.html, styles.css
+**Единственно правильное место для правок UI — работаем только тут:**  
+`C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\app\web\`
 
-Backend-файлы: `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\app\api\...`, `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\app\db\...`
+Файлы: **app.js** (логика/рендер), **styles.css** (стили), **index.html** (разметка).
 
-Desktop-репо НЕ редактируем. `C:\Users\Volkr\Desktop\ai-microservice` — только merge/push.
+Backend: `hrb\app\api\...`, `hrb\app\db\...`
+
+**Desktop НЕ правим.** `C:\Users\Volkr\Desktop\ai-microservice` — только merge/push.
 
 ## 2) Где мы запускаем
 
-API: из Desktop — `C:\Users\Volkr\Desktop\ai-microservice` → python run_api.py
+API: из Desktop — `python run_api.py`  
+UI: из hrb (venv из Desktop) — activate venv → `python run_ui.py`
 
-UI: из hrb (venv из Desktop) — `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb` → activate venv → python run_ui.py
+## 3) Как делаем изменения (железная схема)
 
-## 3) Как делаем изменения
+**Перед любым шагом:** в hrb выполнить `git status` — должно быть чисто.
 
-Каждый шаг = маленький, проверяемый. Перед правкой: cd в hrb, git status (должно быть чисто или понятно что изменено). После шага: проверка в браузере, затем git add конкретные файлы, git commit -m "ui: что сделал". Если сломал: git restore --staged . ; git restore . (или откат конкретного файла).
+**Делаем 1 маленькое изменение (1 цель):** правим только 1 файл (максимум 2); не трогаем чужие блоки.
+
+**Сразу проверка:** UI — Ctrl+Shift+R (hard reload); проверить вкладку, которую меняли.
+
+**Сразу коммит:** `git add app/web/app.js` (или конкретный файл), `git commit -m "ui: что сделал"`.
+
+**Если что-то пошло не так — откат этого шага:** `git reset --hard HEAD~1`.

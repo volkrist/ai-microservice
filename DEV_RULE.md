@@ -5,17 +5,19 @@
 **Только здесь (worktree hrb):**
 `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\`
 
-**UI-файлы:**
+**Единственно правильное место для правок UI — работаем только тут:**
 `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\app\web\`
-- app.js
-- index.html
-- styles.css
 
-**Backend-файлы:**
+Файлы:
+- **app.js** — логика/рендер
+- **styles.css** — стили
+- **index.html** — разметка
+
+**Backend-файлы (тоже только в hrb):**
 - `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\app\api\...`
 - `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\app\db\...`
 
-**Desktop-репо НЕ редактируем.**
+**Desktop НЕ правим.**  
 `C:\Users\Volkr\Desktop\ai-microservice` — только merge/push.
 
 ---
@@ -30,28 +32,40 @@
 
 ---
 
-## 3) Как делаем изменения, чтобы ничего не ломать
+## 3) Как делаем изменения "без поломок" (железная схема)
 
-Каждый шаг = маленький, проверяемый.
+### Перед любым шагом
 
-**Перед правкой:**
+Где: `...\hrb`
+
 ```bash
-cd C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb
+Set-Location "C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb"
 git status
 ```
-Должно быть чисто или ты понимаешь, что изменено.
 
-**После шага:**
-- Проверка в браузере
-- Коммит:
+**Должно быть чисто.**
+
+### Делаем 1 маленькое изменение (1 цель)
+
+- правим только 1 файл (максимум 2, если стиль + логика);
+- не трогаем чужие блоки/структуры.
+
+### Сразу проверка
+
+- **UI:** Ctrl+Shift+R (hard reload);
+- проверить вкладку, которую меняли.
+
+### Сразу коммит
+
 ```bash
-git add <конкретные файлы>
+git add app/web/app.js   # или конкретный файл
 git commit -m "ui: <что сделал>"
 ```
 
-**Если сломал:**
+### Если что-то пошло не так — откат именно этого шага
+
 ```bash
-git restore --staged .
-git restore .
+git reset --hard HEAD~1
 ```
-(или откат конкретного файла)
+
+*(Раньше было: `git restore --staged .` и `git restore .` — для отката без коммита. Для отката последнего коммита — `git reset --hard HEAD~1`.)*
