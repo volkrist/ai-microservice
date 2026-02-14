@@ -5,6 +5,10 @@ alwaysApply: true
 
 # Гайд по проекту — выполняй как написано, железно
 
+## Главное правило
+
+Код пишем только в hrb (UI и API/backend). Даже если API запускается из Desktop. Потом мерджим hrb-main → Desktop main и перезапускаем API. Desktop не редактируем — только запуск, merge, push.
+
 ## 1) Где мы пишем код
 
 Только здесь (worktree hrb): `C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\`
