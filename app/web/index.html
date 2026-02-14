@@ -73,6 +73,13 @@
       <h2>Details</h2>
       <div id="detailEmpty" class="muted">Select a vacancy from Search</div>
       <div id="detailContent" class="detail-content hidden"></div>
+      <div class="detail-field" style="margin-top:12px;">
+        <div class="history-header">
+          <strong>History</strong>
+          <button type="button" class="btn btn-small" id="detailsHistoryRefreshBtn">Refresh</button>
+        </div>
+        <div id="detailsHistoryBox" class="muted" style="margin-top:8px;">No history loaded</div>
+      </div>
       <div id="detailError" class="error-block" style="display:none;"></div>
     </section>
 
@@ -158,6 +165,18 @@
 
   <script src="app.js?v=1001"></script>
   <!-- UI_MARK: HRB_WEB_DIR -->
+
+  <div id="diffModalBackdrop" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-head">
+        <div><strong id="diffModalTitle">Diff</strong></div>
+        <button type="button" class="btn btn-small" id="diffModalCloseBtn">Close</button>
+      </div>
+      <div class="modal-body">
+        <pre id="diffModalBody" class="mono-pre"></pre>
+      </div>
+    </div>
+  </div>
 </body>
 
 </html>

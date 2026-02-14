@@ -189,6 +189,89 @@ function fmtDelta(n) {
   return n > 0 ? `+${n}` : `${n}`;
 }
 
+async function apiGetJson(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return await r.json();
+}
+
+function renderDetailsHistoryList(items) {
+  const box = $("detailsHistoryBox");
+  if (!box) return;
+
+  if (!items || items.length === 0) {
+    box.innerHTML = `<div class="muted">No history</div>`;
+    return;
+  }
+
+  const rows = items.map((it) => {
+    const when = it.created_at ? formatDate(it.created_at) : "";
+    const changed = it.changed ? "changed" : "base";
+    const stats = it.diff_stats ? `+${it.diff_stats.added || 0} / -${it.diff_stats.removed || 0}` : "";
+    const ds = it.impact?.delta_score;
+    const df = it.impact?.delta_flags;
+
+    const extra = [
+      changed,
+      stats,
+      (typeof ds === "number") ? `score ${ds > 0 ? "+" + ds : ds}` : "",
+      (typeof df === "number") ? `flags ${df > 0 ? "+" + df : df}` : "",
+    ].filter(Boolean).join(" • ");
+
+    return `
+      <div class="update-row" style="margin-top:6px;">
+        <div class="update-left">
+          <span class="update-meta muted">${escapeHtml(when)}</span>
+          <span class="update-meta">${escapeHtml(extra)}</span>
+        </div>
+        <div class="update-right">
+          <button type="button" class="btn btn-small" data-hv="${escapeHtml(String(it.version_id))}">View diff</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  box.innerHTML = rows;
+
+  box.querySelectorAll("button[data-hv]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const vid = btn.getAttribute("data-hv");
+      if (vid) onHistoryViewDiff(Number(vid));
+    });
+  });
+}
+
+async function loadDetailsHistory(vacancyId) {
+  const box = $("detailsHistoryBox");
+  if (box) box.innerHTML = `<div class="muted">Loading...</div>`;
+  try {
+    const items = await apiGetJson(`${API_V1}/track/${vacancyId}/history`);
+    renderDetailsHistoryList(items);
+  } catch (e) {
+    if (box) box.innerHTML = `<div class="muted">History error: ${escapeHtml(String(e.message || e))}</div>`;
+  }
+}
+
+function showDiffModal(title, text) {
+  const b = $("diffModalBackdrop");
+  const t = $("diffModalTitle");
+  const body = $("diffModalBody");
+  if (!b || !t || !body) return;
+  t.textContent = title || "Diff";
+  body.textContent = text || "";
+  b.classList.add("show");
+}
+
+function hideDiffModal() {
+  $("diffModalBackdrop")?.classList.remove("show");
+}
+
+async function onHistoryViewDiff(versionId) {
+  const v = await apiGetJson(`${API_V1}/track/version/${versionId}`);
+  const diff = v.unified_diff || v.diff_unified || v.diff || v.diff_preview || "";
+  showDiffModal(`Diff #${versionId}`, diff || "(no diff)");
+}
+
 async function getVacancyForDetailsById(id) {
   const idStr = String(id);
   const idNum = Number(id);
@@ -500,30 +583,9 @@ async function openDetailsTab(v, options = {}) {
       </span>
       <button type="button" id="detailsAnalyzeBtn" class="btn secondary">Analyze this vacancy</button>
     </div>
-    <div class="detail-field" style="margin-top:12px;">
-      <div class="history-header">
-        <strong>History</strong>
-        <button type="button" class="btn btn-small" id="historyRefreshBtn">Refresh</button>
-      </div>
-      <div id="historyBox" class="muted" style="margin-top:8px;">No history loaded</div>
-    </div>
   `;
   const detailsAnalyzeBtn = $("detailsAnalyzeBtn");
   if (detailsAnalyzeBtn) detailsAnalyzeBtn.onclick = () => goAnalyzeWithVacancy(selectedVacancy);
-
-  const historyRefreshBtn = $("historyRefreshBtn");
-  if (historyRefreshBtn) historyRefreshBtn.onclick = async () => {
-    try {
-      await loadHistory(v.id);
-    } catch (e) {
-      console.warn("loadHistory failed", e);
-    }
-  };
-  try {
-    await loadHistory(v.id);
-  } catch (e) {
-    console.warn("loadHistory failed", e);
-  }
 
   // помечаем вакансию как просмотренную через VacancyState, если есть text_hash
   await markViewedIfPossible({ ...v, analysis });
@@ -542,44 +604,9 @@ async function openDetailsTab(v, options = {}) {
   } catch {
     // не ломаем UI
   }
-}
 
-async function loadHistory(vacancyId) {
-  const box = $("historyBox");
-  if (box) box.textContent = "Loading...";
-  try {
-    const data = await apiFetch(`/vacancies/${vacancyId}`);
-    renderHistoryItems(data);
-  } catch (e) {
-    if (box) box.innerHTML = `<div class="muted">Failed to load vacancy data</div>`;
-    throw e;
-  }
-}
-
-function renderHistoryItems(vacancy) {
-  const box = $("historyBox");
-  if (!box) return;
-
-  if (!vacancy || typeof vacancy !== "object") {
-    box.innerHTML = `<div class="muted">No vacancy data</div>`;
-    return;
-  }
-
-  const fetchedAt = escapeHtml(String(vacancy.fetched_at || vacancy.created || ""));
-  const textHash = escapeHtml(String(vacancy.text_hash || vacancy.content_hash || ""));
-  const snippet = escapeHtml(String((vacancy.snippet || vacancy.text || "").slice(0, 200)));
-  const score = vacancy.score != null ? String(vacancy.score) : "";
-
-  box.innerHTML = `
-    <div class="history-item">
-      <div class="history-meta">
-        <div><strong>Fetched:</strong> ${fetchedAt || "—"}</div>
-        ${score ? `<div><strong>Score:</strong> ${score}</div>` : ""}
-      </div>
-      ${textHash ? `<div class="muted"><strong>Text hash:</strong> ${textHash}</div>` : ""}
-      ${snippet ? `<div style="margin-top:8px;"><pre class="history-diff" style="max-height:150px;overflow:auto;">${snippet}</pre></div>` : ""}
-    </div>
-  `;
+  uiState.selectedVacancyId = v.id;
+  loadDetailsHistory(v.id).catch(() => {});
 }
 
 const HARD_FLAGS = new Set(["seniority_mismatch", "suspicious_short_text"]);
@@ -2121,6 +2148,13 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("refreshUpdatesBtn")) $("refreshUpdatesBtn").addEventListener("click", refreshUpdates);
   $("updatesChangedOnly")?.addEventListener("change", refreshUpdates);
   $("updatesTrackedOnly")?.addEventListener("change", refreshUpdates);
+  $("detailsHistoryRefreshBtn")?.addEventListener("click", async () => {
+    if (uiState?.selectedVacancyId) await loadDetailsHistory(uiState.selectedVacancyId);
+  });
+  $("diffModalCloseBtn")?.addEventListener("click", hideDiffModal);
+  $("diffModalBackdrop")?.addEventListener("click", (e) => {
+    if (e.target === $("diffModalBackdrop")) hideDiffModal();
+  });
   if ($("btnLoadProfile")) $("btnLoadProfile").addEventListener("click", onLoadProfile);
   if ($("btnSaveProfile")) $("btnSaveProfile").addEventListener("click", onSaveProfile);
 

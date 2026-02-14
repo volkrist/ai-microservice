@@ -1402,3 +1402,40 @@ h2 {
   border-color: rgba(46,204,113,0.35);
   background: rgba(46,204,113,0.12);
 }
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.65);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  z-index: 1000;
+}
+.modal-backdrop.show { display: flex; }
+.modal {
+  width: min(1000px, 98vw);
+  max-height: 88vh;
+  overflow: auto;
+  border: 1px solid rgba(255,255,255,0.10);
+  border-radius: 12px;
+  background: rgba(10,12,16,0.98);
+  box-shadow: 0 10px 40px rgba(0,0,0,0.50);
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(255,255,255,0.08);
+}
+.modal-body { padding: 12px; }
+.mono-pre {
+  white-space: pre;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 12px;
+  line-height: 1.4;
+}
