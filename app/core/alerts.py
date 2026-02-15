@@ -1,0 +1,107 @@
+# app/core/alerts.py
+"""Генерация алертов из track updates."""
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.repo import create_alert
+
+SCORE_THRESHOLD = 70
+
+
+async def generate_alerts_from_updates(
+    session: AsyncSession,
+    items: list[dict],
+) -> int:
+    """
+    Для каждого update item проверяет правила и создаёт Alert при срабатывании.
+    Возвращает число созданных алертов.
+    """
+    created = 0
+    for it in items:
+        if not it.get("changed"):
+            continue
+        version_id = it.get("version_id")
+        if not version_id:
+            continue
+        vid = it.get("vacancy_id")
+        title = (it.get("title") or "").strip() or f"Vacancy #{vid}"
+        analysis = it.get("analysis_snapshot") or {}
+        impact = it.get("impact") or {}
+
+        score_delta = int(impact.get("score_delta") or 0)
+        new_score = int(analysis.get("score", 0))
+        old_score = new_score - score_delta
+        added_flags = list(impact.get("red_flags", {}).get("added", []) or [])
+
+        hard_reject = bool(analysis.get("hard_reject"))
+
+        # 1) hard_reject_on_tracked
+        if hard_reject:
+            event_type = "hard_reject_on_tracked"
+            dedup_key = f"{event_type}:{vid}:{version_id}"
+            a = await create_alert(
+                session,
+                vacancy_id=vid,
+                event_type=event_type,
+                severity="critical",
+                title=title,
+                body=analysis.get("reason", "Rejected by hard gate"),
+                dedup_key=dedup_key,
+                version_id=version_id,
+            )
+            if a:
+                created += 1
+            continue
+
+        # 2) score_cross_up
+        if old_score < SCORE_THRESHOLD <= new_score:
+            event_type = "score_cross_up"
+            dedup_key = f"{event_type}:{vid}:{version_id}"
+            a = await create_alert(
+                session,
+                vacancy_id=vid,
+                event_type=event_type,
+                severity="info",
+                title=title,
+                body=f"Score {old_score} → {new_score} (≥{SCORE_THRESHOLD})",
+                dedup_key=dedup_key,
+                version_id=version_id,
+            )
+            if a:
+                created += 1
+
+        # 3) score_cross_down
+        elif old_score >= SCORE_THRESHOLD > new_score:
+            event_type = "score_cross_down"
+            dedup_key = f"{event_type}:{vid}:{version_id}"
+            a = await create_alert(
+                session,
+                vacancy_id=vid,
+                event_type=event_type,
+                severity="warn",
+                title=title,
+                body=f"Score {old_score} → {new_score} (below {SCORE_THRESHOLD})",
+                dedup_key=dedup_key,
+                version_id=version_id,
+            )
+            if a:
+                created += 1
+
+        # 4) new_red_flag
+        elif added_flags:
+            event_type = "new_red_flag"
+            dedup_key = f"{event_type}:{vid}:{version_id}"
+            a = await create_alert(
+                session,
+                vacancy_id=vid,
+                event_type=event_type,
+                severity="warn",
+                title=title,
+                body=f"New flags: {', '.join(added_flags)}",
+                dedup_key=dedup_key,
+                version_id=version_id,
+            )
+            if a:
+                created += 1
+
+    return created

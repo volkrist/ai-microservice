@@ -17,6 +17,7 @@
       <button class="tab tab-btn" data-tab="tab-details">Details</button>
       <button class="tab tab-btn" data-tab="tab-analyze">Analyze</button>
       <button class="tab tab-btn" data-tab="tab-track">Updates</button>
+      <button class="tab tab-btn" data-tab="tab-alerts">Alerts</button>
       <button class="tab tab-btn" data-tab="tab-profile">Profile</button>
     </nav>
   </header>
@@ -45,6 +46,25 @@
         <button type="button" class="btn btn-small" data-srw="3d">3d</button>
         <button type="button" class="btn btn-small" data-srw="7d">7d</button>
         <button type="button" class="btn btn-small" data-srw="30d">30d</button>
+      </div>
+      <div class="row" style="gap:12px; align-items:center; flex-wrap:wrap; margin-top:8px;">
+        <label style="display:flex;gap:6px;align-items:center;">
+          <input id="gateEnabled" type="checkbox" />
+          Gate
+        </label>
+        <label style="display:flex;gap:6px;align-items:center;">
+          Min score
+          <input id="gateMinScore" type="number" min="0" max="100" style="width:70px;" />
+        </label>
+        <label style="display:flex;gap:6px;align-items:center;">
+          <input id="gateHideInsteadOfDim" type="checkbox" />
+          Hide
+        </label>
+        <select id="gateApplyTo">
+          <option value="both">Search+Updates</option>
+          <option value="search">Search only</option>
+          <option value="updates">Updates only</option>
+        </select>
       </div>
       <div class="row form-row analyze-first-row">
         <label for="analyzeFirstN">Analyze first</label>
@@ -146,6 +166,21 @@
       </div>
       <div id="trackError" class="error-block" style="display:none;"></div>
       <div id="updatesList" class="updates-list"></div>
+    </section>
+
+    <!-- ALERTS -->
+    <section id="tab-alerts" class="panel tab-section hidden">
+      <h2>Alerts</h2>
+      <div class="row form-row">
+        <button type="button" id="refreshAlertsBtn" class="btn" data-label="Refresh">Refresh</button>
+        <button type="button" id="alertsReadAllBtn" class="btn btn-small">Read all</button>
+        <label>
+          <input type="checkbox" id="alertsUnreadOnly" />
+          Unread only
+        </label>
+      </div>
+      <div id="alertsError" class="error-block" style="display:none;"></div>
+      <div id="alertsList" class="updates-list" style="margin-top:8px;"></div>
     </section>
 
     <!-- PROFILE -->

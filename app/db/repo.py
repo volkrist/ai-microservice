@@ -2,13 +2,15 @@ import json
 import hashlib
 import re
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from difflib import unified_diff
 from sqlalchemy import select, update, or_, and_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.hashing import sha256_text
 from app.db.models import (
+    Alert,
     AnalysisCache,
     JobAnalysis,
     Profile,
@@ -561,6 +563,7 @@ async def get_track_updates_with_versions(
         diff_stats: dict | None = None
         impact: dict | None = None
 
+        version_id: int | None = None
         if last is None:
             new_v = await add_tracked_version(
                 session,
@@ -572,8 +575,9 @@ async def get_track_updates_with_versions(
                 analysis_snapshot=None,
                 impact=None,
             )
-            # baseline тоже должен попадать в updates
+            version_id = new_v.id
             changed_at = new_v.created_at
+            analysis_snapshot = None
         elif current_hash != last.text_only_hash:
             d = make_diff(last.text, current_text, max_lines=20)
 
@@ -597,18 +601,24 @@ async def get_track_updates_with_versions(
                 analysis_snapshot=new_a,
                 impact=imp,
             )
+            version_id = new_v.id
+            analysis_snapshot = new_a
             changed = True
             changed_at = new_v.created_at
             diff_preview = new_v.diff_preview
             diff_stats = new_v.diff_stats
             impact = new_v.impact
         else:
-            # unchanged: но для updates нам нужно время последней версии
             if last is not None:
+                version_id = last.id
                 changed_at = last.created_at
+                analysis_snapshot = last.analysis_snapshot
+            else:
+                analysis_snapshot = None
 
         item = {
             "vacancy_id": vac.id,
+            "version_id": version_id,
             "changed": changed,
             "prev_text_only_hash": prev_hash,
             "text_only_hash": current_hash,
@@ -620,6 +630,7 @@ async def get_track_updates_with_versions(
             "at": changed_at.isoformat() if changed_at else None,
             "type": "changed" if changed else "unchanged",
             "diff_summary": diff_preview,
+            "analysis_snapshot": analysis_snapshot,
         }
         if since is not None:
             if changed_at is None or changed_at < since:
@@ -754,3 +765,109 @@ async def vacancy_get_by_text_hash(session: AsyncSession, text_hash: str) -> Vac
     q = select(Vacancy).where(Vacancy.content_hash == text_hash).limit(1)
     r = await session.execute(q)
     return r.scalars().first()
+
+
+# --- Alerts CRUD ---
+
+async def create_alert(
+    session: AsyncSession,
+    *,
+    vacancy_id: int,
+    event_type: str,
+    severity: str = "info",
+    title: str,
+    body: str = "",
+    dedup_key: str,
+    version_id: int | None = None,
+) -> Alert | None:
+    """Создаёт алерт, если dedup_key ещё не существует."""
+    q = select(Alert).where(Alert.dedup_key == dedup_key)
+    r = await session.execute(q)
+    if r.scalars().first():
+        return None
+    a = Alert(
+        vacancy_id=vacancy_id,
+        event_type=event_type,
+        severity=severity,
+        title=title,
+        body=body,
+        dedup_key=dedup_key,
+        version_id=version_id,
+    )
+    session.add(a)
+    await session.commit()
+    await session.refresh(a)
+    return a
+
+
+def _window_to_timedelta(window: str | None) -> timedelta | None:
+    if not window:
+        return None
+    w = (window or "").strip().lower()
+    if w == "24h":
+        return timedelta(hours=24)
+    if w == "3d":
+        return timedelta(days=3)
+    if w == "7d":
+        return timedelta(days=7)
+    if w == "30d":
+        return timedelta(days=30)
+    return None
+
+
+async def list_alerts(
+    session: AsyncSession,
+    *,
+    limit: int = 50,
+    is_read: bool | None = None,
+    window: str | None = None,
+) -> list[dict]:
+    q = (
+        select(Alert)
+        .options(selectinload(Alert.vacancy))
+        .order_by(Alert.created_at.desc())
+        .limit(limit)
+    )
+    if is_read is not None:
+        q = q.where(Alert.is_read == is_read)
+    delta = _window_to_timedelta(window)
+    if delta is not None:
+        since = datetime.now(timezone.utc) - delta
+        q = q.where(Alert.created_at >= since)
+    r = await session.execute(q)
+    rows = r.scalars().all()
+    out = []
+    for a in rows:
+        out.append({
+            "id": a.id,
+            "created_at": a.created_at.isoformat() if a.created_at else None,
+            "vacancy_id": a.vacancy_id,
+            "event_type": a.event_type,
+            "severity": a.severity,
+            "title": a.title,
+            "body": a.body,
+            "is_read": a.is_read,
+            "version_id": a.version_id,
+            "vacancy_title": a.vacancy.title if a.vacancy else None,
+        })
+    return out
+
+
+async def mark_alert_read(
+    session: AsyncSession,
+    alert_id: int,
+) -> bool:
+    q = update(Alert).where(Alert.id == alert_id).values(is_read=True)
+    r = await session.execute(q)
+    await session.commit()
+    return r.rowcount > 0
+
+
+async def mark_all_alerts_read(session: AsyncSession) -> int:
+    res = await session.execute(
+        update(Alert)
+        .where(Alert.is_read.is_(False))
+        .values(is_read=True)
+    )
+    await session.commit()
+    return int(res.rowcount or 0)

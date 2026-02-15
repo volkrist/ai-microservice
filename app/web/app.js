@@ -68,7 +68,7 @@ function patchState(partial) {
 
 // Нормализация имени вкладки: приводит к логическому виду без побочных эффектов
 function normalizeView(view) {
-  const allowed = new Set(["search", "details", "analyze", "track", "profile"]);
+  const allowed = new Set(["search", "details", "analyze", "track", "alerts", "profile"]);
   let v = (view || "").toString();
   if (v.startsWith("tab-")) {
     v = v.slice(4);
@@ -1161,6 +1161,81 @@ function highlightUpdatesWindowButtons() {
   });
 }
 
+function renderAlertsList(items) {
+  const el = $("alertsList");
+  if (!el) return;
+  const rows = (items || []).map((a) => {
+    const sev = (a.severity || "info").toLowerCase();
+    const severityCls = a.severity === "critical" ? "pill-warn" : a.severity === "warn" ? "pill" : "";
+    const readCls = a.is_read ? "muted" : "";
+    return `
+      <div class="update-row alert-${sev} ${readCls}">
+        <div class="update-left">
+          <span class="update-meta muted">${escapeHtml(a.created_at || "")}</span>
+          ${a.severity ? `<span class="pill ${severityCls}">${escapeHtml(a.severity)}</span>` : ""}
+          <span class="update-title">${escapeHtml(a.title || "")}</span>
+          <span class="update-meta muted">${escapeHtml(a.event_type || "")}</span>
+          ${a.body ? `<div class="update-what-changed muted">${escapeHtml(a.body)}</div>` : ""}
+        </div>
+        <div class="update-right">
+          ${!a.is_read ? `<button type="button" class="btn btn-small" data-alert-read="${escapeHtml(String(a.id))}">Mark read</button>` : ""}
+          <button type="button" class="btn btn-small" data-alert-open="${escapeHtml(String(a.vacancy_id))}">Open Details</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+  el.innerHTML = rows || `<div class="muted">No alerts</div>`;
+  el.querySelectorAll("button[data-alert-open]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-alert-open");
+      if (id) openDetailsById(Number(id));
+    });
+  });
+  el.querySelectorAll("button[data-alert-read]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-alert-read");
+      if (!id) return;
+      try {
+        const res = await fetch(`${API_V1}/alerts/${id}/read`, { method: "PUT" });
+        if (res.ok) loadAlerts();
+      } catch (e) {
+        console.warn("Mark read failed", e);
+      }
+    });
+  });
+}
+
+async function loadAlerts() {
+  const unreadOnly = $("alertsUnreadOnly")?.checked;
+  const params = new URLSearchParams();
+  params.set("limit", "50");
+  if (unreadOnly) params.set("unread_only", "1");
+  const url = `${API_V1}/alerts?${params.toString()}`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Alerts: ${res.status}`);
+    const data = await res.json();
+    const items = Array.isArray(data.items) ? data.items : [];
+    renderAlertsList(items);
+  } catch (e) {
+    showError("alertsError", e.message || String(e));
+    renderAlertsList([]);
+  }
+}
+
+async function refreshAlerts() {
+  const btn = $("refreshAlertsBtn");
+  try {
+    showError("alertsError", "");
+    setButtonLoading(btn, true);
+    await loadAlerts();
+  } catch (e) {
+    showError("alertsError", e.message || String(e));
+  } finally {
+    setButtonLoading(btn, false);
+  }
+}
+
 async function openDetailsById(vacancyId) {
   const v = searchResults.find(r => String(r.id) === String(vacancyId));
   if (v) {
@@ -1447,6 +1522,7 @@ function initTabs() {
       switchTab(tabId);
       if (tabId === "tab-profile") onLoadProfile();
       if (tabId === "tab-details") openDetailsTab(selectedVacancy || null, { setActive: false });
+      if (tabId === "tab-alerts") refreshAlerts().catch(() => {});
     });
   });
 }
@@ -2427,6 +2503,20 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   if ($("refreshUpdatesBtn")) $("refreshUpdatesBtn").addEventListener("click", refreshUpdates);
+  if ($("refreshAlertsBtn")) $("refreshAlertsBtn").addEventListener("click", refreshAlerts);
+  const readAllBtn = $("alertsReadAllBtn");
+  if (readAllBtn) {
+    readAllBtn.addEventListener("click", async () => {
+      readAllBtn.disabled = true;
+      try {
+        const res = await fetch(`${API_V1}/alerts/read_all`, { method: "PUT" });
+        if (res.ok) await refreshAlerts();
+      } finally {
+        readAllBtn.disabled = false;
+      }
+    });
+  }
+  $("alertsUnreadOnly")?.addEventListener("change", () => loadAlerts());
   $("updatesChangedOnly")?.addEventListener("change", refreshUpdates);
   $("updatesTrackedOnly")?.addEventListener("change", refreshUpdates);
   $("updatesGrouped")?.addEventListener("change", refreshUpdates);
@@ -2459,12 +2549,13 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("btnLoadProfile")) $("btnLoadProfile").addEventListener("click", onLoadProfile);
   if ($("btnSaveProfile")) $("btnSaveProfile").addEventListener("click", onSaveProfile);
 
-  // стартовый авто-refresh обновлений, чтобы UI сразу применил состояние без ручного клика
   if (uiState.activeView === "track" || $("refreshUpdatesBtn")) {
     refreshUpdates().catch(() => {
-      // игнорируем ошибки при старте, только лог в консоль
       console.warn("Initial refreshUpdates failed (startup).");
     });
+  }
+  if (uiState.activeView === "alerts" || $("refreshAlertsBtn")) {
+    refreshAlerts().catch(() => {});
   }
 
   })();

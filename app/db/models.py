@@ -163,3 +163,36 @@ class TrackedVacancyVersion(Base):
     diff_stats: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     analysis_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     impact: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class Alert(Base):
+    """События, требующие внимания: hard_reject, score crossings, new red_flags."""
+
+    __tablename__ = "alerts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=now_utc, nullable=False, index=True
+    )
+    vacancy_id: Mapped[int] = mapped_column(
+        ForeignKey("vacancy.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    event_type: Mapped[str] = mapped_column(
+        String(64), nullable=False
+    )  # hard_reject_on_tracked, score_cross_up, ...
+    severity: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="info"
+    )  # info/warn/critical
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    dedup_key: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+    version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("tracked_vacancy_versions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    vacancy: Mapped["Vacancy"] = relationship("Vacancy", lazy="joined")
+    version: Mapped["TrackedVacancyVersion | None"] = relationship(
+        "TrackedVacancyVersion", lazy="joined"
+    )

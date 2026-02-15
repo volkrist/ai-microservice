@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.alerts import generate_alerts_from_updates
 from app.db.base import get_db
 from app.db.repo import get_track_updates_with_versions, analysis_cache_key_raw
 from app.db.models import Vacancy, UserState, TrackedVacancyVersion
@@ -19,6 +20,7 @@ def _get_openai_model() -> str:
 @router.get("/track/updates")
 async def track_updates(since: str | None = None, db: AsyncSession = Depends(get_db)):
     items = await get_track_updates_with_versions(db, since)
+    await generate_alerts_from_updates(db, items)
     return {"items": items}
 
 
