@@ -3,13 +3,35 @@
 
 import logging
 import os
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.analyze_service import analyze_text_cached
+from app.db.models import TrackedVacancyVersion
 from app.db.repo import create_alert
 
 log = logging.getLogger("alerts")
 
 SCORE_THRESHOLD = 70
+
+
+async def _ensure_analysis_snapshot(session: AsyncSession, item: dict) -> None:
+    """Подставляет analysis_snapshot для changed item, если его нет (cache-first анализ)."""
+    if not item.get("changed"):
+        return
+    if item.get("analysis_snapshot") is not None:
+        return
+    version_id = item.get("version_id")
+    if not version_id:
+        return
+    r = await session.execute(
+        select(TrackedVacancyVersion).where(TrackedVacancyVersion.id == version_id)
+    )
+    v = r.scalar_one_or_none()
+    if not v or not getattr(v, "text", None):
+        return
+    snap = await analyze_text_cached(session, v.text)
+    item["analysis_snapshot"] = snap
 
 
 async def generate_alerts_from_updates(
@@ -22,6 +44,8 @@ async def generate_alerts_from_updates(
     """
     created = 0
     for it in items:
+        await _ensure_analysis_snapshot(session, it)
+
         version_id = it.get("version_id")
         vacancy_id = it.get("vacancy_id")
         if it.get("is_first_track") and version_id and vacancy_id:

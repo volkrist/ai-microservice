@@ -124,14 +124,16 @@ VACANCY_ATTRS = {
 ANALYZER_VERSION = "v2_personal"  # bump при изменении LLM промпта/normalize/postprocess
 
 
-def analysis_cache_key_raw(text: str, model: str) -> str:
+def analysis_cache_key_raw(text: str, model: str, analyzer_version: str | None = None) -> str:
     """
     Ключ RAW-кэша анализа: зависит только от текста, модели и версии анализатора.
-    Профили (DB и profile.json) НЕ входят в ключ и учитываются поверх RAW в personalize/postprocess.
+    Профили (DB и profile.json) НЕ входят в ключ.
+    analyzer_version: из env ANALYZER_VERSION, fallback на константу.
     """
     text_h = sha256_text(text or "")
     model_str = model or ""
-    raw = f"{text_h}|{model_str}|{ANALYZER_VERSION}"
+    ver = analyzer_version if analyzer_version is not None else os.getenv("ANALYZER_VERSION", ANALYZER_VERSION)
+    raw = f"{text_h}|{model_str}|{ver}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -174,6 +176,12 @@ def profile_model_to_dict(p) -> dict:
         "focus_roles": focus_roles,
         "keywords_default": keywords_default,
     }
+
+
+async def get_profile_dict(session: AsyncSession) -> dict:
+    """Профиль из БД как dict для analyze_service / postprocess."""
+    p = await get_or_create_profile(session)
+    return profile_model_to_dict(p) if p else {}
 
 
 async def get_or_create_profile(session: AsyncSession) -> Profile:

@@ -102,6 +102,7 @@ class AnalyzeTextResponse(BaseModel):
     red_flags: List[RedFlag] = Field(default_factory=list)
     # опциональные поля для отладки/прозрачности
     cached: Optional[bool] = None
+    cache: Optional[str] = None  # "hit" / "miss" для проверки A3.5
     text_hash: Optional[str] = None
     text_only_hash: Optional[str] = None  # sha256(text) для сравнения на клиенте
     debug: Optional[str] = None
