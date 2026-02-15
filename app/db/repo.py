@@ -2,7 +2,6 @@ import json
 import hashlib
 import os
 import re
-import asyncio
 from datetime import datetime, timedelta, timezone
 from difflib import unified_diff
 from sqlalchemy import select, update, or_, and_
@@ -21,11 +20,6 @@ from app.db.models import (
     VacancyEvent,
     VacancyState,
 )
-from app.services.openai_analyze import analyze_with_ai
-from app.services.personalize import personalize_response
-from app.services.analysis_postprocess import postprocess_analysis
-
-
 def make_diff(prev_text: str, new_text: str, max_lines: int = 20) -> dict:
     prev_text = prev_text or ""
     new_text = new_text or ""
@@ -47,47 +41,6 @@ def make_diff(prev_text: str, new_text: str, max_lines: int = 20) -> dict:
         "preview": preview,
         "stats": {"added": added, "removed": removed, "ratio": round(ratio, 3)},
     }
-
-
-def _get_openai_model() -> str:
-    """Единая точка получения модели LLM (совпадает с routes_analyze)."""
-    return os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
-
-
-async def analyze_text_cached(session: AsyncSession, text: str) -> dict:
-    """
-    Cache-first анализ: тот же ключ и кэш, что /v1/analyze/text.
-    LLM → save_analysis_cache при промахе; personalize + postprocess всегда.
-    """
-    model = _get_openai_model()
-    text_hash = analysis_cache_key_raw(text, model)
-
-    raw = await get_analysis_cache(session, text_hash)
-    if raw is None:
-        loop = asyncio.get_running_loop()
-        raw = await loop.run_in_executor(None, analyze_with_ai, text)
-        reason = (raw.get("reason") or "").strip() or ""
-        red_flags_json = json.dumps(raw.get("red_flags", []), ensure_ascii=False)
-        await save_analysis_cache(
-            session,
-            text_hash=text_hash,
-            text_len=len(text),
-            model=model,
-            score=int(raw.get("score", 0)),
-            reason=reason,
-            red_flags=red_flags_json,
-        )
-
-    profile_model = await get_or_create_profile(session)
-    profile = profile_model_to_dict(profile_model) if profile_model else {}
-    personalized = await personalize_response(session, text, raw)
-    base_result = {
-        "score": personalized.get("score"),
-        "reason": personalized.get("reason", ""),
-        "red_flags": personalized.get("red_flags", []),
-    }
-    result = postprocess_analysis(base_result, text, profile=profile)
-    return result
 
 
 def _flags_set(x: dict) -> set:
@@ -623,6 +576,8 @@ async def get_track_updates_with_versions(
             d = make_diff(last.text, current_text, max_lines=20)
 
             # old_analysis: из last.analysis_snapshot или считаем и сохраняем в last
+            from app.core.analyze_service import analyze_text_cached
+
             old_a = last.analysis_snapshot
             if old_a is None:
                 old_a = await analyze_text_cached(session, last.text)
