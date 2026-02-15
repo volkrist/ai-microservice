@@ -4,6 +4,7 @@ from typing import Any, Dict, List
 import logging
 
 from app.core.features import extract_features
+from app.core.gates import apply_hard_gates
 from app.core.personalization import apply_personalization
 from app.domain.red_flags import CAP_SCORE_80_VALUES, RedFlagCode
 
@@ -157,6 +158,20 @@ def postprocess_analysis(
                 }
             ],
         }
+
+    # 2) hard gates (до clamp / personalization / score-дельт)
+    profile = profile or {}
+    hard_flags = apply_hard_gates(text, profile)
+    if hard_flags:
+        return {
+            "score": 0,
+            "reason": "Rejected by hard gate rules",
+            "red_flags": [
+                {"code": c, "label": c, "evidence": None} for c in hard_flags
+            ],
+            "hard_reject": True,
+        }
+
     if result is None:
         result = {"score": 0, "reason": "", "red_flags": []}
     score = int(result.get("score", 0))
