@@ -35,6 +35,11 @@ let uiState = {
   searchWindow: "24h",
   vacancyStates: [],
   detailsHistoryShowAll: false,
+  // score gates (UI only)
+  gateEnabled: false,
+  gateMinScore: 70,
+  gateHideInsteadOfDim: true,
+  gateApplyTo: "both", // "search" | "updates" | "both"
 };
 
 function loadState() {
@@ -229,6 +234,34 @@ function getWhatChanged(it) {
   }
   const s = result.trim();
   return s.length > 140 ? s.slice(0, 140) + "…" : s;
+}
+
+function gateAppliesTo(tabName) {
+  const a = uiState.gateApplyTo || "both";
+  return a === "both" || a === tabName;
+}
+
+function getVacancyScore(v) {
+  const candidates = [
+    v?.analysis?.score,
+    v?.analyzeResult?.score,
+    v?.last_analysis?.score,
+    v?.analysis_result?.score,
+    v?.result?.score,
+    v?.score,
+  ];
+  for (const x of candidates) {
+    if (typeof x === "number" && Number.isFinite(x)) return x;
+  }
+  return null;
+}
+
+function isBelowGate(v) {
+  if (!uiState.gateEnabled) return false;
+  const minScore = Number(uiState.gateMinScore ?? 0);
+  const score = getVacancyScore(v);
+  if (score === null) return false;
+  return score < minScore;
 }
 
 function isPinnedVacancy(id) {
@@ -767,7 +800,15 @@ function renderResults(items) {
     if (!t) return true;
     return (now - t) <= ms;
   });
-  const displayList = filtered;
+  let displayList = filtered;
+  const tab = "search";
+  if (gateAppliesTo(tab)) {
+    if (uiState.gateHideInsteadOfDim) {
+      displayList = displayList.filter((v) => !isBelowGate(v));
+    } else {
+      displayList = [...displayList].sort((a, b) => Number(isBelowGate(a)) - Number(isBelowGate(b)));
+    }
+  }
   const mode = uiState.viewMode || "learning";
   const minScore = Number($("minScoreInput")?.value || 60) || 60;
   const passed = displayList.filter((v) => passesFilter(v, minScore));
@@ -840,8 +881,10 @@ function renderResults(items) {
     const score = v.score != null ? Number(v.score) : "";
     const flagsHtml = renderRedFlagBadges(v.red_flags || []);
     const explain = mode === "learning" ? `<div class="explain-decision">${escapeHtml(explainDecision(v, minScore))}</div>` : "";
+    const dim = !uiState.gateHideInsteadOfDim && isBelowGate(v);
     const tr = document.createElement("tr");
     tr.className = rowClass;
+    tr.classList.toggle("dimmed", dim);
     tr.setAttribute("data-vacancy-id", String(idNum));
     const urlCell = v.url
       ? `<a href="${escapeHtml(v.url)}" target="_blank" rel="noreferrer">link</a>`
@@ -1017,7 +1060,17 @@ function renderUpdates(items) {
   const el = $("updatesList");
   if (!el) return;
 
-  const rows = (items || []).map(it => {
+  const tab = "updates";
+  let list = items || [];
+  if (gateAppliesTo(tab)) {
+    if (uiState.gateHideInsteadOfDim) {
+      list = list.filter((v) => !isBelowGate(v));
+    } else {
+      list = [...list].sort((a, b) => Number(isBelowGate(a)) - Number(isBelowGate(b)));
+    }
+  }
+
+  const rows = list.map((it) => {
     const title = (it.title || "").trim();
     const titleHtml = title
       ? `<span class="update-title">${escapeHtml(title)}</span>`
@@ -1056,9 +1109,10 @@ function renderUpdates(items) {
     const vid = String(it.vacancy_id);
     const pinned = isPinnedVacancy(vid);
     const pinText = pinned ? "Pinned" : "Pin";
+    const dim = !uiState.gateHideInsteadOfDim && isBelowGate(it);
 
     return `
-      <div class="update-row">
+      <div class="update-row${dim ? " dimmed" : ""}">
         <div class="update-left">
           <span class="update-id">#${escapeHtml(vid)}</span>
           ${titleHtml}
@@ -2141,6 +2195,10 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("analyzeFirstN") && uiState.analyzeFirstN != null) {
     $("analyzeFirstN").value = String(uiState.analyzeFirstN);
   }
+  if ($("gateEnabled")) $("gateEnabled").checked = !!uiState.gateEnabled;
+  if ($("gateMinScore")) $("gateMinScore").value = String(uiState.gateMinScore ?? 70);
+  if ($("gateHideInsteadOfDim")) $("gateHideInsteadOfDim").checked = !!uiState.gateHideInsteadOfDim;
+  if ($("gateApplyTo")) $("gateApplyTo").value = uiState.gateApplyTo || "both";
 
   // Restore Analyze state (после инициализации вкладки). Textarea всегда отражает uiState.analyzeText
   try {
@@ -2316,6 +2374,25 @@ document.addEventListener("DOMContentLoaded", () => {
       if (Array.isArray(searchResults)) renderResults(searchResults);
     });
   }
+
+  function applyGateFromControls() {
+    const ge = $("gateEnabled");
+    const gs = $("gateMinScore");
+    const gh = $("gateHideInsteadOfDim");
+    const ga = $("gateApplyTo");
+    patchState({
+      gateEnabled: ge ? ge.checked : uiState.gateEnabled,
+      gateMinScore: gs ? Number(gs.value) || 70 : uiState.gateMinScore,
+      gateHideInsteadOfDim: gh ? gh.checked : uiState.gateHideInsteadOfDim,
+      gateApplyTo: ga ? ga.value || "both" : uiState.gateApplyTo,
+    });
+    renderResults(uiState.lastSearchResults || []);
+    refreshUpdates().catch(() => {});
+  }
+  $("gateEnabled")?.addEventListener("change", applyGateFromControls);
+  $("gateMinScore")?.addEventListener("input", applyGateFromControls);
+  $("gateHideInsteadOfDim")?.addEventListener("change", applyGateFromControls);
+  $("gateApplyTo")?.addEventListener("change", applyGateFromControls);
 
   const analyzeFirstNBtn = $("analyzeFirstNBtn");
   if (analyzeFirstNBtn) {
