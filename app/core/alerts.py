@@ -1,9 +1,13 @@
 # app/core/alerts.py
 """Генерация алертов из track updates."""
 
+import logging
+import os
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.repo import create_alert
+
+log = logging.getLogger("alerts")
 
 SCORE_THRESHOLD = 70
 
@@ -18,12 +22,31 @@ async def generate_alerts_from_updates(
     """
     created = 0
     for it in items:
+        version_id = it.get("version_id")
+        vacancy_id = it.get("vacancy_id")
+        if it.get("is_first_track") and version_id and vacancy_id:
+            if os.getenv("DEBUG", "0") == "1":
+                log.warning("ALERT tracking_started firing vacancy_id=%s version_id=%s", vacancy_id, version_id)
+            event_type = "tracking_started"
+            dedup_key = f"{event_type}:{vacancy_id}:{version_id}"
+            a = await create_alert(
+                session,
+                vacancy_id=vacancy_id,
+                event_type=event_type,
+                severity="info",
+                title=(it.get("title") or "").strip() or f"Vacancy #{vacancy_id}",
+                body="Vacancy is now tracked (baseline saved).",
+                dedup_key=dedup_key,
+                version_id=version_id,
+            )
+            if a:
+                created += 1
+
         if not it.get("changed"):
             continue
-        version_id = it.get("version_id")
         if not version_id:
             continue
-        vid = it.get("vacancy_id")
+        vid = vacancy_id
         title = (it.get("title") or "").strip() or f"Vacancy #{vid}"
         analysis = it.get("analysis_snapshot") or {}
         impact = it.get("impact") or {}

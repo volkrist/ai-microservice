@@ -1,5 +1,6 @@
 import json
 import hashlib
+import os
 import re
 import asyncio
 from datetime import datetime, timedelta, timezone
@@ -48,14 +49,37 @@ def make_diff(prev_text: str, new_text: str, max_lines: int = 20) -> dict:
     }
 
 
-async def analyze_text_local(session: AsyncSession, text: str) -> dict:
-    """Полный пайплайн анализа (LLM → personalize → postprocess) для использования в track."""
+def _get_openai_model() -> str:
+    """Единая точка получения модели LLM (совпадает с routes_analyze)."""
+    return os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+
+
+async def analyze_text_cached(session: AsyncSession, text: str) -> dict:
+    """
+    Cache-first анализ: тот же ключ и кэш, что /v1/analyze/text.
+    LLM → save_analysis_cache при промахе; personalize + postprocess всегда.
+    """
+    model = _get_openai_model()
+    text_hash = analysis_cache_key_raw(text, model)
+
+    raw = await get_analysis_cache(session, text_hash)
+    if raw is None:
+        loop = asyncio.get_running_loop()
+        raw = await loop.run_in_executor(None, analyze_with_ai, text)
+        reason = (raw.get("reason") or "").strip() or ""
+        red_flags_json = json.dumps(raw.get("red_flags", []), ensure_ascii=False)
+        await save_analysis_cache(
+            session,
+            text_hash=text_hash,
+            text_len=len(text),
+            model=model,
+            score=int(raw.get("score", 0)),
+            reason=reason,
+            red_flags=red_flags_json,
+        )
+
     profile_model = await get_or_create_profile(session)
     profile = profile_model_to_dict(profile_model) if profile_model else {}
-
-    loop = asyncio.get_running_loop()
-    raw = await loop.run_in_executor(None, analyze_with_ai, text)
-
     personalized = await personalize_response(session, text, raw)
     base_result = {
         "score": personalized.get("score"),
@@ -601,11 +625,11 @@ async def get_track_updates_with_versions(
             # old_analysis: из last.analysis_snapshot или считаем и сохраняем в last
             old_a = last.analysis_snapshot
             if old_a is None:
-                old_a = await analyze_text_local(session, last.text)
+                old_a = await analyze_text_cached(session, last.text)
                 last.analysis_snapshot = old_a
                 await session.commit()
 
-            new_a = await analyze_text_local(session, current_text)
+            new_a = await analyze_text_cached(session, current_text)
             imp = compute_impact(old_a, new_a)
 
             new_v = await add_tracked_version(
@@ -817,10 +841,14 @@ async def create_alert(
         dedup_key=dedup_key,
         version_id=version_id,
     )
-    session.add(a)
-    await session.commit()
-    await session.refresh(a)
-    return a
+    try:
+        session.add(a)
+        await session.commit()
+        await session.refresh(a)
+        return a
+    except Exception:
+        await session.rollback()
+        raise
 
 
 def _window_to_timedelta(window: str | None) -> timedelta | None:
