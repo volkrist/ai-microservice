@@ -487,6 +487,23 @@ async def get_last_tracked_version(
     return res.scalars().first()
 
 
+async def get_prev_tracked_version(
+    session: AsyncSession, vacancy_id: int, after_id: int
+) -> TrackedVacancyVersion | None:
+    """Версия перед last (вторая по порядку). None = у вакансии ровно одна версия."""
+    q = (
+        select(TrackedVacancyVersion)
+        .where(
+            TrackedVacancyVersion.vacancy_id == vacancy_id,
+            TrackedVacancyVersion.id < after_id,
+        )
+        .order_by(TrackedVacancyVersion.id.desc())
+        .limit(1)
+    )
+    res = await session.execute(q)
+    return res.scalars().first()
+
+
 async def add_tracked_version(
     session: AsyncSession,
     vacancy_id: int,
@@ -616,10 +633,16 @@ async def get_track_updates_with_versions(
             else:
                 analysis_snapshot = None
 
+        prev_version = None
+        if last is not None:
+            prev_version = await get_prev_tracked_version(session, vac.id, last.id)
+        is_first_track = (last is not None and prev_version is None)
+
         item = {
             "vacancy_id": vac.id,
             "version_id": version_id,
             "changed": changed,
+            "is_first_track": is_first_track,
             "prev_text_only_hash": prev_hash,
             "text_only_hash": current_hash,
             "changed_at": changed_at.isoformat() if changed_at else None,
