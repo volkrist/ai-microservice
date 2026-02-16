@@ -480,6 +480,35 @@ function updateRowTrackedUI(vacancyId, isTracked) {
   if (wrapUntrack) wrapUntrack.classList.toggle("hidden", !isTracked);
 }
 
+function normRedFlagCodes(redFlags) {
+  const rf = Array.isArray(redFlags) ? redFlags : [];
+  const codes = [];
+  for (const f of rf) {
+    if (!f) continue;
+    if (typeof f === "string") codes.push(f);
+    else if (typeof f === "object") {
+      if (f.code) codes.push(f.code);
+      else if (f.label) codes.push(String(f.label));
+    }
+  }
+  return codes.filter(Boolean);
+}
+
+function normQualityFlags(qf) {
+  return (Array.isArray(qf) ? qf : []).filter(Boolean);
+}
+
+function normAllFlagCodes(item) {
+  const red = normRedFlagCodes(item?.red_flags);
+  const qual = normQualityFlags(item?.quality_flags);
+  return [...red, ...qual];
+}
+
+function getQualityDelta(item) {
+  const n = Number(item?.quality_delta || 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
 function renderRedFlagBadges(redFlags) {
   if (!redFlags || !redFlags.length) return "";
   return redFlags.map(f => {
@@ -691,14 +720,19 @@ async function openDetailsTab(v, options = {}) {
   const analysis = analysisByVacancyId[v.id];
   const score = analysis ? analysis.score : (v.score != null ? Number(v.score) : "");
   const reason = escapeHtml((analysis ? analysis.reason : v.score_reason) || "");
-  const flagsForDetail = analysis ? (analysis.red_flags || []) : (v.red_flags || []);
+  const rfForDetail = analysis ? (analysis.red_flags || []) : (v.red_flags || []);
+  const qfForDetail = analysis ? (analysis.quality_flags || []) : (v.quality_flags || []);
+  const qDeltaForDetail = analysis ? (analysis.quality_delta || 0) : (v.quality_delta || 0);
   const urlHtml = v.url ? `<a href="${escapeHtml(v.url)}" target="_blank" rel="noreferrer">${escapeHtml(v.url)}</a>` : "—";
-  const flagsList = flagsForDetail.map(f => {
+  const flagsList = rfForDetail.map(f => {
     const code = escapeHtml(f.code || "");
     const label = escapeHtml(f.label || "");
     const ev = escapeHtml((f.evidence || "").slice(0, 300));
     return `<div class="detail-flag"><strong>${label}</strong> (${code}): ${ev}</div>`;
   }).join("");
+  const qualityList = qfForDetail.length
+    ? `<div class="detail-field"><strong>Quality flags:</strong> ${qfForDetail.map(f => `<span class="badge badge-flag">${escapeHtml(f)}</span>`).join(" ")} ${qDeltaForDetail !== 0 ? `<span class="muted">(Δ ${qDeltaForDetail > 0 ? "+" : ""}${qDeltaForDetail})</span>` : ""}</div>`
+    : "";
   const trackedBadge = isTracked ? `<span class="badge badge-tracked">yes</span>` : `<span class="badge badge-off">no</span>`;
 
   contentEl.innerHTML = `
@@ -711,6 +745,7 @@ async function openDetailsTab(v, options = {}) {
       <strong>Red flags:</strong>
       ${flagsList ? `<div class="detail-flags">${flagsList}</div>` : "<span class=\"muted\">none</span>"}
     </div>
+    ${qualityList}
     <div class="detail-field detail-track-row">
       <strong>Tracked:</strong> ${trackedBadge}
       <span class="track-btn-wrap track-wrap-track${isTracked ? " hidden" : ""}">
@@ -752,8 +787,10 @@ const HARD_FLAGS = new Set(["seniority_mismatch", "suspicious_short_text"]);
 const SOFT_FLAGS = new Set(["no_salary_stated"]);
 
 function hasHardFlags(v) {
-  const flags = (v.red_flags || []).map((x) => String(x.code || x || ""));
-  return flags.some((f) => HARD_FLAGS.has(f));
+  const rf = (v.red_flags || []).map((x) => String(x.code || x || "")).filter(Boolean);
+  const qf = (v.quality_flags || []).map((x) => String(x || "")).filter(Boolean);
+  const allFlags = [...rf, ...qf];
+  return allFlags.some((f) => HARD_FLAGS.has(f));
 }
 
 function passesFilter(v, minScore) {
@@ -763,8 +800,10 @@ function passesFilter(v, minScore) {
 
 function getRejectReason(v, minScore) {
   const score = Number(v.score ?? 0);
-  const flags = (v.red_flags || []).map((x) => String(x.code || x || ""));
-  const hardHit = flags.find((f) => HARD_FLAGS.has(f));
+  const rf = (v.red_flags || []).map((x) => String(x.code || x || "")).filter(Boolean);
+  const qf = (v.quality_flags || []).map((x) => String(x || "")).filter(Boolean);
+  const allFlags = [...rf, ...qf];
+  const hardHit = allFlags.find((f) => HARD_FLAGS.has(f));
   if (hardHit) return hardHit;
   if (score < minScore) return `score<${minScore}`;
   return null;
@@ -772,11 +811,13 @@ function getRejectReason(v, minScore) {
 
 function explainDecision(v, minScore) {
   const score = Number(v.score ?? 0);
-  const flags = (v.red_flags || []).map((x) => String(x.code || x || ""));
-  const hardHit = flags.find((f) => HARD_FLAGS.has(f));
+  const rf = (v.red_flags || []).map((x) => String(x.code || x || "")).filter(Boolean);
+  const qf = (v.quality_flags || []).map((x) => String(x || "")).filter(Boolean);
+  const allFlags = [...rf, ...qf];
+  const hardHit = allFlags.find((f) => HARD_FLAGS.has(f));
   if (hardHit) return `REJECT: hard flag ${hardHit}`;
   if (score < minScore) return `REJECT: score ${score} < ${minScore}`;
-  const softList = flags.filter((f) => SOFT_FLAGS.has(f));
+  const softList = allFlags.filter((f) => SOFT_FLAGS.has(f));
   const softSuffix = softList.length ? ` (${softList.join(", ")})` : "";
   return `PASS: score ${score} ≥ ${minScore}${softSuffix}`;
 }
@@ -820,16 +861,15 @@ function renderResults(items) {
   const rejectedCount = rejected.length;
   const passRatePct = total ? Math.round((passedCount / total) * 100) : 0;
 
-  const flagCounts = {};
+  const flagCounts = new Map();
   displayList.forEach((v) => {
-    (v.red_flags || []).forEach((f) => {
-      const code = String(f.code || f || "");
-      if (code) flagCounts[code] = (flagCounts[code] || 0) + 1;
-    });
+    for (const code of normAllFlagCodes(v)) {
+      flagCounts.set(code, (flagCounts.get(code) || 0) + 1);
+    }
   });
-  const topFlags = Object.entries(flagCounts)
+  const topFlags = [...flagCounts.entries()]
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
+    .slice(0, 5)
     .map(([code, n]) => `${code} (${n})`);
 
   const rejectedReasonCounts = {};
@@ -879,7 +919,29 @@ function renderResults(items) {
       uiState.trackedVacancyIds.includes(idNum);
     const tracked = trackedById || trackedByStateId;
     const score = v.score != null ? Number(v.score) : "";
-    const flagsHtml = renderRedFlagBadges(v.red_flags || []);
+    const rf = (v.red_flags || []).map((x) => ({ code: x.code || x, label: x.label || x.code || x, evidence: x.evidence }));
+    const qf = (v.quality_flags || []).map((x) => ({ code: x, label: x }));
+    const allFlags = [...rf, ...qf];
+    
+    // Render flags with separate badges for red_flags, quality_flags, and quality_delta
+    const redCodes = normRedFlagCodes(v.red_flags);
+    const qCodes = normQualityFlags(v.quality_flags);
+    const qDelta = getQualityDelta(v);
+    
+    const redBadges = redCodes.map(c => `<span class="badge badge-flag">${escapeHtml(c)}</span>`).join(" ");
+    const qBadges = qCodes.map(c => `<span class="badge badge-qflag">${escapeHtml(c)}</span>`).join(" ");
+    const qDeltaBadge = qDelta !== 0
+      ? `<span class="badge badge-qdelta">QΔ ${qDelta > 0 ? "+" : ""}${qDelta}</span>`
+      : "";
+    
+    const flagsCellHtml = `
+      <div class="flags-wrap">
+        ${redBadges || ""}
+        ${qBadges || ""}
+        ${qDeltaBadge}
+      </div>
+    `;
+    
     const explain = mode === "learning" ? `<div class="explain-decision">${escapeHtml(explainDecision(v, minScore))}</div>` : "";
     const dim = !uiState.gateHideInsteadOfDim && isBelowGate(v);
     const tr = document.createElement("tr");
@@ -900,7 +962,7 @@ function renderResults(items) {
       <td>${activeBadge}</td>
       <td class="tracked-badge-cell">${trackedBadge}</td>
       <td class="score-cell">${score !== "" ? score : "—"}</td>
-      <td class="flags-cell">${flagsHtml || "—"}${explain}</td>
+      <td class="flags-cell">${flagsCellHtml || "—"}${explain}</td>
       <td class="actions-cell">
         <button type="button" class="rowAnalyzeBtn btn btn-sm secondary" data-id="${idNum}" data-label="Analyze">Analyze</button>
         <span class="track-btn-wrap track-wrap-track${tracked ? " hidden" : ""}">
@@ -1017,7 +1079,27 @@ function updateRowScoreAndFlags(tr, analysis) {
   const scoreCell = tr.querySelector(".score-cell");
   const flagsCell = tr.querySelector(".flags-cell");
   if (scoreCell) scoreCell.textContent = analysis.score != null ? analysis.score : "—";
-  if (flagsCell) flagsCell.innerHTML = renderRedFlagBadges(analysis.red_flags || []) || "—";
+  
+  // Render flags with separate badges for red_flags, quality_flags, and quality_delta
+  const redCodes = normRedFlagCodes(analysis.red_flags);
+  const qCodes = normQualityFlags(analysis.quality_flags);
+  const qDelta = getQualityDelta(analysis);
+  
+  const redBadges = redCodes.map(c => `<span class="badge badge-flag">${escapeHtml(c)}</span>`).join(" ");
+  const qBadges = qCodes.map(c => `<span class="badge badge-qflag">${escapeHtml(c)}</span>`).join(" ");
+  const qDeltaBadge = qDelta !== 0
+    ? `<span class="badge badge-qdelta">QΔ ${qDelta > 0 ? "+" : ""}${qDelta}</span>`
+    : "";
+  
+  const flagsCellHtml = `
+    <div class="flags-wrap">
+      ${redBadges || ""}
+      ${qBadges || ""}
+      ${qDeltaBadge}
+    </div>
+  `;
+  
+  if (flagsCell) flagsCell.innerHTML = flagsCellHtml || "—";
 }
 
 async function onSearch() {
@@ -1161,48 +1243,105 @@ function highlightUpdatesWindowButtons() {
   });
 }
 
+function alertWhy(a) {
+  const t = String(a?.event_type || "");
+  if (t === "hard_reject") return "Жёсткий отказ по гейтам (для тебя не подходит).";
+  if (t === "score_cross") return "Скор перешёл порог — стоит проверить.";
+  if (t === "new_red_flag") return "Появился новый риск/флаг в тексте вакансии.";
+  if (t === "tracking_started") return "Трекинг включён, появилась baseline-версия.";
+  if (t === "quality_drop") return "Качество текста ухудшилось — возможен 'мусор'/вода.";
+  return "Есть изменения по вакансии.";
+}
+
+function alertBadges(a) {
+  const parts = [];
+  const rf = normRedFlagCodes(a?.analysis_snapshot?.red_flags || a?.red_flags);
+  const qf = normQualityFlags(a?.analysis_snapshot?.quality_flags || a?.quality_flags);
+  const qd = getQualityDelta(a?.analysis_snapshot || a);
+
+  for (const c of rf.slice(0, 4)) parts.push(`<span class="badge badge-flag">${escapeHtml(c)}</span>`);
+  for (const c of qf.slice(0, 4)) parts.push(`<span class="badge badge-qflag">${escapeHtml(c)}</span>`);
+  if (qd !== 0) parts.push(`<span class="badge badge-qdelta">QΔ ${qd > 0 ? "+" : ""}${qd}</span>`);
+
+  return parts.join(" ");
+}
+
+function groupAlerts(items) {
+  const list = Array.isArray(items) ? items : [];
+  const m = new Map();
+
+  for (const a of list) {
+    const key = `${a?.vacancy_id ?? "none"}:${a?.event_type ?? "alert"}`;
+    if (!m.has(key)) m.set(key, []);
+    m.get(key).push(a);
+  }
+
+  const groups = [];
+  for (const [key, arr] of m.entries()) {
+    // свежие сверху (по created_at строкой ISO или датой)
+    arr.sort((x, y) => String(y.created_at || "").localeCompare(String(x.created_at || "")));
+    groups.push({ key, items: arr, head: arr[0], count: arr.length });
+  }
+
+  // группы тоже сортируем по свежести
+  groups.sort((g1, g2) => String(g2.head?.created_at || "").localeCompare(String(g1.head?.created_at || "")));
+  return groups;
+}
+
 function renderAlertsList(items) {
   const el = $("alertsList");
   if (!el) return;
-  const rows = (items || []).map((a) => {
-    const sev = (a.severity || "info").toLowerCase();
-    const severityCls = a.severity === "critical" ? "pill-warn" : a.severity === "warn" ? "pill" : "";
+  
+  const groups = groupAlerts(items);
+  const rows = groups.map((g) => {
+    const a = g.head;
+    const more = g.count > 1 ? `<span class="badge badge-off">+${g.count - 1} more</span>` : "";
+    const why = alertWhy(a);
+    const badges = alertBadges(a);
     const readCls = a.is_read ? "muted" : "";
+    
+    // Score before/after
+    const snap = a.analysis_snapshot || null;
+    const sNow = snap && snap.score != null ? Number(snap.score) : null;
+    const sBefore = a.score_before != null ? Number(a.score_before)
+      : (a.prev_score != null ? Number(a.prev_score) : null);
+
+    const scoreLine = (sNow != null || sBefore != null)
+      ? `<div class="muted" style="margin-top:6px;">
+          Score: ${sBefore != null ? escapeHtml(String(sBefore)) : "—"} → ${sNow != null ? escapeHtml(String(sNow)) : "—"}
+        </div>`
+      : "";
+    
+    const title = `<div class="alert-title">
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span class="badge badge-event">${escapeHtml(a.event_type || "alert")}</span>
+        ${more}
+      </div>
+      <span class="muted">${escapeHtml(a.created_at || "")}</span>
+    </div>`;
+
+    const body = `<div class="alert-body">
+      <div class="muted">${escapeHtml(why)}</div>
+      ${scoreLine}
+      ${badges ? `<div class="flags-wrap" style="margin-top:8px;">${badges}</div>` : ""}
+      ${a.title ? `<div style="margin-top:8px;"><strong>${escapeHtml(a.title)}</strong></div>` : ""}
+      ${a.body ? `<div class="muted" style="margin-top:4px;">${escapeHtml(a.body)}</div>` : ""}
+    </div>`;
+
+    const actions = `<div class="alert-actions">
+      ${!a.is_read ? `<button class="btn btn-sm" data-act="alert-read" data-id="${escapeHtml(String(a.id))}">Read</button>` : ""}
+      ${a.vacancy_id ? `<button class="btn btn-sm" data-act="alert-open" data-vac="${escapeHtml(String(a.vacancy_id))}">Open</button>` : ""}
+    </div>`;
+
     return `
-      <div class="update-row alert-${sev} ${readCls}">
-        <div class="update-left">
-          <span class="update-meta muted">${escapeHtml(a.created_at || "")}</span>
-          ${a.severity ? `<span class="pill ${severityCls}">${escapeHtml(a.severity)}</span>` : ""}
-          <span class="update-title">${escapeHtml(a.title || "")}</span>
-          <span class="update-meta muted">${escapeHtml(a.event_type || "")}</span>
-          ${a.body ? `<div class="update-what-changed muted">${escapeHtml(a.body)}</div>` : ""}
-        </div>
-        <div class="update-right">
-          ${!a.is_read ? `<button type="button" class="btn btn-small" data-alert-read="${escapeHtml(String(a.id))}">Mark read</button>` : ""}
-          <button type="button" class="btn btn-small" data-alert-open="${escapeHtml(String(a.vacancy_id))}">Open Details</button>
-        </div>
+      <div class="alert-card ${readCls}">
+        ${title}
+        ${body}
+        ${actions}
       </div>
     `;
   }).join("");
   el.innerHTML = rows || `<div class="muted">No alerts</div>`;
-  el.querySelectorAll("button[data-alert-open]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const id = btn.getAttribute("data-alert-open");
-      if (id) openDetailsById(Number(id));
-    });
-  });
-  el.querySelectorAll("button[data-alert-read]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const id = btn.getAttribute("data-alert-read");
-      if (!id) return;
-      try {
-        const res = await fetch(`${API_V1}/alerts/${id}/read`, { method: "PUT" });
-        if (res.ok) loadAlerts();
-      } catch (e) {
-        console.warn("Mark read failed", e);
-      }
-    });
-  });
 }
 
 async function loadAlerts() {
@@ -1623,9 +1762,12 @@ function buildAnalyzeTopChips(r, reasonText) {
   const hardAll = [...new Set([...hardList, ...hardFromReason])];
   const warnAll = [...new Set([...warnList, ...warnFromReason])];
 
-  // 5) HARD/WARN fallback: по red_flags code (минимально полезный маппинг)
-  const flags = Array.isArray(r?.red_flags) ? r.red_flags : [];
-  const codes = flags.map(f => String(f?.code ?? f?.label ?? f ?? "")).filter(Boolean);
+  // 5) HARD/WARN fallback: по red_flags code + quality_flags (минимально полезный маппинг)
+  const rf = Array.isArray(r?.red_flags) ? r.red_flags : [];
+  const qf = Array.isArray(r?.quality_flags) ? r.quality_flags : [];
+  const rfCodes = rf.map(f => String(f?.code ?? f?.label ?? f ?? "")).filter(Boolean);
+  const qfCodes = qf.map(f => String(f ?? "")).filter(Boolean);
+  const codes = [...rfCodes, ...qfCodes];
 
   function pushHard(label) {
     if (!hardAll.includes(label)) hardAll.push(label);
@@ -1692,18 +1834,19 @@ function renderAnalyzeResult(r) {
   if (emptyEl) emptyEl.classList.add("hidden");
   if (resultEl) resultEl.classList.remove("hidden");
 
-  const flags = Array.isArray(r.red_flags) ? r.red_flags : [];
-  const hasShortText = flags.some(
-    f => (f && (f.code || f.label || "")) === "suspicious_short_text"
-  );
+  const rf = Array.isArray(r.red_flags) ? r.red_flags : [];
+  const qf = Array.isArray(r.quality_flags) ? r.quality_flags : [];
+  const qDelta = Number(r.quality_delta || 0);
+  const hasShortText = rf.some(f => (f && (f.code || f.label || "")) === "suspicious_short_text") ||
+                       qf.includes("suspicious_short_text");
 
   const shortTextHint = hasShortText
     ? '<div class="analyze-short-hint">Вставь полный текст вакансии (описание + требования)</div>'
     : "";
 
-  const flagsHtml = flags.length
+  const flagsHtml = rf.length
     ? `<ul class="analyze-bullets">
-        ${flags.map(f => {
+        ${rf.map(f => {
       const label = (f && f.label) || (typeof f === "string" ? f : "");
       const code = (f && f.code) || "";
       const ev = (f && f.evidence) || "";
@@ -1714,6 +1857,13 @@ function renderAnalyzeResult(r) {
     }).join("")}
       </ul>`
     : `<div class="muted">No red flags</div>`;
+
+  const qualityHtml = qf.length
+    ? `<div class="analyze-quality-section" style="margin-top:12px;">
+        <div class="detail-field"><strong>Quality</strong> ${qDelta !== 0 ? `<span class="muted">(Δ ${qDelta > 0 ? "+" : ""}${qDelta})</span>` : ""}</div>
+        <div>${qf.map(f => `<span class="badge badge-flag">${escapeHtml(f)}</span>`).join(" ")}</div>
+      </div>`
+    : "";
 
   const reasonText = String(r.reason || "");
   const topChipsHtml = buildAnalyzeTopChips(r, reasonText);
@@ -1937,7 +2087,7 @@ function renderAnalyzeResult(r) {
     </div>
   `;
 
-  // 2) Sections: Fit summary (первые 2–4 строки reason) + Concerns (red_flags)
+  // 2) Sections: Fit summary (первые 2–4 строки reason) + Concerns (red_flags) + Full Reason + Debug
   const reasonLines = reasonText
     .split(/\r?\n/)
     .map(s => s.trim())
@@ -1947,6 +2097,9 @@ function renderAnalyzeResult(r) {
   const fitHtml = fitLines.length
     ? `<ul class="analyze-bullets">${fitLines.map(s => `<li>${escapeHtml(s)}</li>`).join("")}</ul>`
     : `<div class="muted">No reason provided</div>`;
+
+  const debugText = r.debug ? String(r.debug) : "";
+  const hasDebug = Boolean(debugText);
 
   const sectionsHtml = `
     <div class="analyze-sections">
@@ -1959,22 +2112,28 @@ function renderAnalyzeResult(r) {
         <div class="detail-field"><strong>Concerns / risks</strong></div>
         ${flagsHtml}
       </div>
+      ${qualityHtml}
+      
+      <div class="analyze-section">
+        <div class="detail-field"><strong>Reason (full)</strong></div>
+        <pre class="detail-reason">${escapeHtml(reasonText)}</pre>
+      </div>
+      
+      ${hasDebug ? `
+      <div class="analyze-section">
+        <div class="detail-field"><strong>Debug</strong></div>
+        <pre class="detail-debug">${escapeHtml(debugText)}</pre>
+      </div>
+      ` : ""}
     </div>
   `;
 
-  // 3) Details: Reason + Debug (по умолчанию свернуто)
-  const detailsOpen = false;
-  const debugText = r.debug ? String(r.debug) : "";
-  const hasDebug = Boolean(debugText);
-
+  // 3) Details: кнопка toggle для дополнительных деталей (если нужно)
+  const detailsOpen = true;  // Всегда показывать детали
   const detailsHtml = `
     <div class="analyze-section">
-      <button class="btn btn-small" id="toggleAnalyzeDetails" type="button">${detailsOpen ? "Hide details" : "Show details"}</button>
-      <div id="analyzeDetailsBody" class="${detailsOpen ? "" : "hidden"}" style="margin-top:8px;">
-        <div><strong>Reason</strong></div>
-        <pre class="detail-reason">${escapeHtml(reasonText)}</pre>
-        ${hasDebug ? `<div style="margin-top:10px;"><strong>Debug</strong></div><pre class="detail-debug">${escapeHtml(debugText)}</pre>` : ""}
-      </div>
+      <button class="btn btn-small" id="toggleAnalyzeDetails" type="button" style="display:none;">${detailsOpen ? "Hide details" : "Show details"}</button>
+      <div id="analyzeDetailsBody" style="display:none;"></div>
     </div>
   `;
 
@@ -2420,6 +2579,32 @@ document.addEventListener("DOMContentLoaded", () => {
         saveState();
       }
       return;
+    }
+
+    // Alerts: alert-read и alert-open
+    const alertBtn = e.target.closest("button[data-act]");
+    if (alertBtn) {
+      const act = alertBtn.getAttribute("data-act");
+      if (act === "alert-open") {
+        const id = alertBtn.getAttribute("data-vac");
+        if (id) {
+          // vacancy_id из алерта - открываем Details
+          openDetailsById(Number(id));
+        }
+        return;
+      }
+
+      if (act === "alert-read") {
+        const id = alertBtn.getAttribute("data-id");
+        if (!id) return;
+        try {
+          const res = await fetch(`${API_V1}/alerts/${id}/read`, { method: "PUT" });
+          if (res.ok) await refreshAlerts();
+        } catch (err) {
+          console.warn("Mark read failed", err);
+        }
+        return;
+      }
     }
   });
 
