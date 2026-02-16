@@ -1430,8 +1430,12 @@ async function refreshAlerts() {
 
 async function fetchAnalyticsSummary(windowKey) {
   const w = windowKey || "7d";
-  const res = await fetch(`${API_V1}/analytics/summary?window=${encodeURIComponent(w)}`);
-  if (!res.ok) throw new Error(`analytics failed: ${res.status}`);
+  const url = `${API_V1}/analytics/summary?window=${encodeURIComponent(w)}`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    const txt = await res.text().catch(() => "");
+    throw new Error(`analytics ${res.status}: ${txt || res.statusText}`);
+  }
   return await res.json();
 }
 
@@ -1518,12 +1522,12 @@ async function refreshAnalytics() {
     const data = await fetchAnalyticsSummary(w);
     renderAnalyticsSummary(data);
   } catch (e) {
-    renderAnalyticsSummary(null);
+    const msg = e?.message ? e.message : String(e);
     if (errEl) {
-      errEl.textContent = "Failed to load analytics";
+      errEl.textContent = msg;
       errEl.style.display = "block";
     }
-    console.warn(e);
+    renderAnalyticsSummary(null);
   }
 }
 
@@ -1696,10 +1700,11 @@ async function bulkSetTracked(nextTracked) {
   showError("searchError", "");
 
   try {
+    const ids = searchResults.map((r) => Number(r.id)).filter(Number.isFinite);
     const res = await fetch(`${API_V1}/track/bulk`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tracked: nextTracked, only_active: false }),
+      body: JSON.stringify({ ids: ids, tracked: !!nextTracked }),
     });
     if (!res.ok) throw new Error(await res.text() || `HTTP ${res.status}`);
 
@@ -1787,6 +1792,9 @@ async function toggleTrackById(id, tracked, source = "search") {
           console.warn("Track -> refreshUpdates failed", e);
         }
       }
+    } else {
+      if (uiState.activeView === "alerts") refreshAlerts().catch(() => {});
+      if (uiState.activeView === "analytics") refreshAnalytics().catch(() => {});
     }
 
     if (inDetails) {
@@ -2758,6 +2766,8 @@ document.addEventListener("DOMContentLoaded", () => {
       if (next) {
         uiState.updatesSince = "";
         saveState();
+      } else if (uiState.activeView === "alerts") {
+        refreshAlerts().catch(() => {});
       }
       return;
     }

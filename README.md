@@ -1,20 +1,20 @@
 # AI Microservice
 
-Микросервис на FastAPI: поиск и анализ вакансий, трекинг обновлений, профиль.
+Личный AI-микросервис на FastAPI для поиска и анализа вакансий, трекинга обновлений и аналитики.
 
 ## Структура
 
 ```
 ai-microservice/
-  app/
-    main.py
-    api/           # v1: search, analyze, track, profile
-    core/          # config, scheduler, scoring, redflags
-    db/            # base, models, repo
-    sources/       # base, linkedin, indeed (заглушки)
-    services/      # job_parser, search_service, track_service
-  requirements.txt
-  README.md
+├─ app/
+│  ├─ api/        # API v1: search, analyze, track, alerts, analytics, profile
+│  ├─ core/       # правила, гейты, постпроцессинг
+│  ├─ db/         # models, repo, доступ к БД
+│  ├─ services/  # анализ, поиск, трекинг
+│  └─ web/        # (НЕ источник UI)
+├─ run_api.py
+├─ requirements.txt
+└─ README.md
 ```
 
 ## Установка
@@ -25,23 +25,47 @@ pip install -r requirements.txt
 
 ## Запуск
 
+### API (порт 8001, источник истины)
+
 ```bash
-uvicorn app.main:app --reload
+cd C:\Users\Volkr\Desktop\ai-microservice
+python run_api.py
 ```
 
-- **UI:** http://127.0.0.1:8000 — вкладки Search / Analyze / Track  
-- **API:** http://127.0.0.1:8000  
-- **Документация:** http://127.0.0.1:8000/docs  
+- API: http://127.0.0.1:8001  
+- Swagger: http://127.0.0.1:8001/docs  
 
-## API v1
+### UI (порт 8000, worktree hrb)
 
-| Режим   | Метод | Эндпоинт | Описание |
-|--------|-------|----------|----------|
-| Search | POST  | `/v1/search/query` | body: `{ "keywords": ["fastapi","junior"], "freshness_days": 3 }` → вакансии + score + reasons |
-| Analyze| POST  | `/v1/analyze/text` | body: `{ "text": "... vacancy ..." }` → structured parse + red flags (postprocess: see ниже) |
-| Track  | GET   | `/v1/track/updates?since=...` | события new/changed по отслеживаемым вакансиям |
-| Profile| GET   | `/v1/profile` | профиль (skills, level, work_format, keywords_default) |
-| Profile| PUT   | `/v1/profile` | обновить профиль |
+```bash
+cd C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb
+C:\Users\Volkr\Desktop\ai-microservice\.venv\Scripts\Activate.ps1
+python run_ui.py
+```
+
+- UI: http://127.0.0.1:8000  
+- Вкладки: Search, Details, Analyze, Updates, Alerts, Analytics, Profile  
+
+**Важно:** источник правок UI — только `hrb\app\web\` (index.html, app.js, styles.css). Не путать с `Desktop\app\web\`: отдаётся именно hrb.
+
+## Ключевые эндпоинты (API v1)
+
+| Метод | Эндпоинт | Описание |
+|-------|----------|----------|
+| POST | `/v1/search/query` | Поиск: `{ "keywords": ["fastapi","junior"], "freshness_days": 3 }` → вакансии |
+| PUT | `/v1/search/{vacancy_id}/track` | Вкл/выкл трекинг: `{ "tracked": true }` или `false` |
+| POST | `/v1/track/bulk` | Track all / Untrack all: `{ "ids": [1,2,3], "tracked": true }` или `false` |
+| GET | `/v1/track/updates?since=...` | Обновления по отслеживаемым (changed, impact) |
+| POST | `/v1/analyze/text` | Анализ текста: `{ "text": "..." }` → score, red_flags, quality_flags |
+| GET | `/v1/alerts` | Список алертов (только по tracked), `?window=7d&unread_only=1` |
+| GET | `/v1/analytics/summary?window=7d` | Сводка: alerts_total, avg_score, hard_reject_rate, top_red_flags, top_quality_flags |
+
+## Скриншоты
+
+> TODO: добавить файлы в `docs/screens/`
+
+- **Search** — таблица вакансий, Track all / Untrack all, фильтры  
+- **Analytics / Alerts** — карточки метрик и список алертов  
 
 ## Analyze postprocess (инварианты)
 
@@ -53,6 +77,21 @@ uvicorn app.main:app --reload
 
 Таблицы: `vacancy`, `vacancy_event`, `profile`, `user_state`. Файл по умолчанию: `./data.db`. Конфигурация в `.env` (опционально): `DATABASE_URL`, `TRACK_INTERVAL_HOURS` и др.
 
-## Планировщик
+## Планировщик (опционально)
 
-Job каждые 12 часов: проверка обновлений по отслеживаемым вакансиям (track). Интервал задаётся в `TRACK_INTERVAL_HOURS` в `.env`.
+Фоновая job проверки обновлений по tracked-вакансиям.
+
+- По умолчанию: каждые 12 часов  
+- Настройка: `TRACK_INTERVAL_HOURS` в `.env`  
+
+## Scope проекта
+
+Это **личный инструмент**, не продукт.
+
+Не реализуется:
+
+- авторизация  
+- реальные отклики  
+- парсинг сайтов  
+- фоновые очереди / прод-scheduler  
+- бесконечная UI-полировка  

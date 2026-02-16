@@ -1,16 +1,23 @@
 import os
 from datetime import datetime
+from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.alerts import generate_alerts_from_updates
 from app.db.base import get_db
-from app.db.repo import get_track_updates_with_versions, analysis_cache_key_raw
+from app.db.repo import get_track_updates_with_versions, analysis_cache_key_raw, set_tracked_bulk
 from app.db.models import Vacancy, UserState, TrackedVacancyVersion
 
 router = APIRouter()
+
+
+class BulkTrackRequest(BaseModel):
+    ids: List[int]
+    tracked: bool
 
 
 def _parse_since(since: str | None) -> str | None:
@@ -29,6 +36,14 @@ def _parse_since(since: str | None) -> str | None:
 def _get_openai_model() -> str:
     """Единая точка получения модели для трекинга, совпадает с анализом."""
     return os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+
+
+@router.post("/track/bulk")
+async def track_bulk(req: BulkTrackRequest, db: AsyncSession = Depends(get_db)):
+    """Массовое включение/выключение трекинга по списку vacancy id."""
+    ids = [x for x in req.ids if isinstance(x, int)]
+    count = await set_tracked_bulk(db, ids, req.tracked)
+    return {"ok": True, "count": count}
 
 
 @router.get("/track/updates")

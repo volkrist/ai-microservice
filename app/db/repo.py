@@ -77,12 +77,24 @@ def _parse_personalization(reason: str) -> dict:
     return res
 
 
+def _quality_flags_set(x: dict) -> set:
+    qf = x.get("quality_flags") or []
+    if not isinstance(qf, list):
+        return set()
+    return set(str(c) for c in qf if c)
+
+
 def compute_impact(old_a: dict, new_a: dict) -> dict:
     old_score = int(old_a.get("score") or 0)
     new_score = int(new_a.get("score") or 0)
 
     old_flags = _flags_set(old_a)
     new_flags = _flags_set(new_a)
+
+    old_qf = _quality_flags_set(old_a)
+    new_qf = _quality_flags_set(new_a)
+    old_qd = int(old_a.get("quality_delta") or 0)
+    new_qd = int(new_a.get("quality_delta") or 0)
 
     old_p = _parse_personalization(str(old_a.get("reason") or ""))
     new_p = _parse_personalization(str(new_a.get("reason") or ""))
@@ -99,6 +111,11 @@ def compute_impact(old_a: dict, new_a: dict) -> dict:
         "red_flags": {
             "added": sorted(list(new_flags - old_flags)),
             "removed": sorted(list(old_flags - new_flags)),
+        },
+        "quality_delta_delta": new_qd - old_qd,
+        "quality_flags": {
+            "added": sorted(list(new_qf - old_qf)),
+            "removed": sorted(list(old_qf - new_qf)),
         },
         "personalization_delta": p_delta,
     }
@@ -1061,6 +1078,7 @@ async def analytics_summary(db: AsyncSession, window: str) -> dict:
                         latest[a.job_id] = a
             job_scores = []
             job_hard_reject_n = 0
+            job_rf_counter = Counter()
             for a in latest.values():
                 sc = getattr(a, "score", None)
                 if sc is not None:
@@ -1071,9 +1089,16 @@ async def analytics_summary(db: AsyncSession, window: str) -> dict:
                 reason = (getattr(a, "reason", None) or "") or ""
                 if sc is not None and (sc < 60 or "hard gate" in reason.lower() or "rejected by hard gate" in reason.lower()):
                     job_hard_reject_n += 1
+                raw_rf = getattr(a, "red_flags", None)
+                if raw_rf:
+                    rf_list = json.loads(raw_rf) if isinstance(raw_rf, str) else (raw_rf if isinstance(raw_rf, list) else [])
+                    for c in _flag_codes(rf_list):
+                        job_rf_counter[c] += 1
             if job_scores:
                 avg_score = round(sum(job_scores) / len(job_scores), 1)
                 hard_reject_rate = round(job_hard_reject_n / len(job_scores), 3)
+                if not rf_counter and job_rf_counter:
+                    rf_counter = job_rf_counter
 
     return {
         "window": window,

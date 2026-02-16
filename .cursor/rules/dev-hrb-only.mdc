@@ -22,10 +22,24 @@ Backend: `hrb\app\api\...`, `hrb\app\db\...`
 
 **Desktop НЕ правим.** `C:\Users\Volkr\Desktop\ai-microservice` — только merge/push.
 
-## 2) Где мы запускаем
+## 2) Где мы запускаем (источник правок — запомнить навсегда)
 
-API: из Desktop — `python run_api.py`  
-UI: из hrb (venv из Desktop) — activate venv → `python run_ui.py`
+**API** (всегда из Desktop):
+```bash
+cd C:\Users\Volkr\Desktop\ai-microservice
+python run_api.py
+```
+
+**UI** (всегда из hrb, venv из Desktop):
+```bash
+cd C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb
+C:\Users\Volkr\Desktop\ai-microservice\.venv\Scripts\Activate.ps1
+python run_ui.py
+```
+
+**UI source of truth (все правки UI сюда):**  
+`C:\Users\Volkr\.cursor\worktrees\ai-microservice\hrb\app\web\`  
+(Desktop\app\web\ не трогать для UI — отдаётся именно hrb.)
 
 ## 3) Как делаем изменения (железная схема)
 
