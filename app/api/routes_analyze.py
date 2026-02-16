@@ -13,5 +13,5 @@ async def analyze_text(payload: AnalyzeTextRequest, db: AsyncSession = Depends(g
     """Единый cache-first анализ через analyze_text_cached."""
     result = await analyze_text_cached(db, payload.text)
     return AnalyzeTextResponse(
-        **{k: v for k, v in result.items() if k in ("score", "reason", "red_flags", "cached", "cache", "text_hash", "text_only_hash")}
+        **{k: v for k, v in result.items() if k in ("score", "reason", "red_flags", "quality_flags", "quality_delta", "cached", "cache", "text_hash", "text_only_hash", "debug")}
     )

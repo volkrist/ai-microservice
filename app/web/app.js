@@ -44,6 +44,9 @@ let uiState = {
   // Auto-track settings (persist)
   autoTrackTopEnabled: false,
   autoTrackTopN: 3,
+  // Filters (persist)
+  alertsFilterType: "",
+  searchFlagFilter: "",
 };
 
 function loadState() {
@@ -879,6 +882,13 @@ function renderResults(items) {
   if (uiState.hideLowQuality) {
     displayList = displayList.filter(v => !isLowQuality(v));
   }
+  
+  // Apply flag filter
+  const ff = (uiState.searchFlagFilter || "").trim();
+  if (ff) {
+    displayList = displayList.filter(v => normAllFlagCodes(v).includes(ff));
+  }
+  
   const mode = uiState.viewMode || "learning";
   const minScore = Number($("minScoreInput")?.value || 60) || 60;
   
@@ -931,6 +941,7 @@ function renderResults(items) {
         Total: ${total} · <span class="${passedCls}">Passed: ${passedCount}</span> · <span class="${rejectedCls}">Rejected: ${rejectedCount}</span>
         · Pass rate: ${passRatePct}%
         ${topFlags.length ? `<br />Top flags: ${escapeHtml(topFlags.join(", "))}` : ""}
+        ${ff ? `<br />Flag filter: <strong>${escapeHtml(ff)}</strong> <button class="btn btn-sm" data-act="search-clear-flag-filter" style="margin-left:6px;">Clear</button>` : ""}
       `;
       statsEl.style.display = "block";
     }
@@ -1325,7 +1336,18 @@ function renderAlertsList(items) {
   const el = $("alertsList");
   if (!el) return;
   
-  const groups = groupAlerts(items);
+  // Apply filter by event_type
+  let list = items || [];
+  const t = (uiState.alertsFilterType || "").trim();
+  if (t) list = list.filter(a => String(a.event_type || "") === t);
+  
+  const filterLine = t
+    ? `<div class="muted" style="margin-bottom:8px;">Filter: <strong>${escapeHtml(t)}</strong>
+         <button class="btn btn-sm" data-act="alerts-clear-filter" style="margin-left:8px;">Clear</button>
+       </div>`
+    : "";
+  
+  const groups = groupAlerts(list);
   const rows = groups.map((g) => {
     const a = g.head;
     const more = g.count > 1 ? `<span class="badge badge-off">+${g.count - 1} more</span>` : "";
@@ -1372,7 +1394,7 @@ function renderAlertsList(items) {
       </div>
     `;
   }).join("");
-  el.innerHTML = rows || `<div class="muted">No alerts</div>`;
+  el.innerHTML = filterLine + (rows || `<div class="muted">No alerts</div>`);
 }
 
 async function loadAlerts() {
@@ -1459,19 +1481,33 @@ function renderAnalyticsSummary(data) {
   }
 
   const byType = data.alerts_by_type || {};
-  const byTypeLine = Object.entries(byType)
+  const byTypeHtml = Object.entries(byType)
     .sort((a,b) => (b[1]||0) - (a[1]||0))
-    .map(([k,v]) => `${k}: ${v}`)
-    .join(" · ");
-  if (byTypeEl) byTypeEl.textContent = byTypeLine || "—";
+    .map(([k,v]) => `
+      <button class="btn btn-sm secondary"
+        data-act="analytics-type"
+        data-type="${escapeHtml(k)}"
+        style="margin:0 6px 6px 0;">
+        ${escapeHtml(k)} <span class="muted">(${v})</span>
+      </button>
+    `).join("");
+  if (byTypeEl) byTypeEl.innerHTML = byTypeHtml || "—";
 
-  const topRed = Array.isArray(data.top_red_flags) ? data.top_red_flags : [];
-  const topRedLine = topRed.slice(0, 10).map(([k,n]) => `${k} (${n})`).join(", ");
-  if (topRedEl) topRedEl.textContent = topRedLine || "—";
+  function flagsToButtons(arr, kind) {
+    const list = Array.isArray(arr) ? arr : [];
+    return list.slice(0, 10).map(([k,n]) => `
+      <button class="btn btn-sm secondary"
+        data-act="analytics-flag"
+        data-flag="${escapeHtml(String(k))}"
+        data-kind="${escapeHtml(kind)}"
+        style="margin:0 6px 6px 0;">
+        ${escapeHtml(String(k))} <span class="muted">(${n})</span>
+      </button>
+    `).join("");
+  }
 
-  const topQ = Array.isArray(data.top_quality_flags) ? data.top_quality_flags : [];
-  const topQLine = topQ.slice(0, 10).map(([k,n]) => `${k} (${n})`).join(", ");
-  if (topQEl) topQEl.textContent = topQLine || "—";
+  if (topRedEl) topRedEl.innerHTML = flagsToButtons(data.top_red_flags, "red") || "—";
+  if (topQEl) topQEl.innerHTML = flagsToButtons(data.top_quality_flags, "quality") || "—";
 }
 
 async function refreshAnalytics() {
@@ -2747,6 +2783,38 @@ document.addEventListener("DOMContentLoaded", () => {
           if (res.ok) await refreshAlerts();
         } catch (err) {
           console.warn("Mark read failed", err);
+        }
+        return;
+      }
+
+      if (act === "alerts-clear-filter") {
+        patchState({ alertsFilterType: "" });
+        await refreshAlerts();
+        return;
+      }
+
+      if (act === "analytics-type") {
+        const t = alertBtn.dataset.type || "";
+        patchState({ alertsFilterType: t });
+        switchTab("alerts");
+        await refreshAlerts();
+        return;
+      }
+
+      if (act === "analytics-flag") {
+        const code = alertBtn.dataset.flag || "";
+        patchState({ searchFlagFilter: code });
+        switchTab("search");
+        if (Array.isArray(searchResults)) {
+          renderResults(searchResults);
+        }
+        return;
+      }
+
+      if (act === "search-clear-flag-filter") {
+        patchState({ searchFlagFilter: "" });
+        if (Array.isArray(searchResults)) {
+          renderResults(searchResults);
         }
         return;
       }

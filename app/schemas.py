@@ -100,6 +100,8 @@ class AnalyzeTextResponse(BaseModel):
     score: int
     reason: str = ""  # всегда строка, по умолчанию ""
     red_flags: List[RedFlag] = Field(default_factory=list)
+    quality_flags: List[str] = Field(default_factory=list)
+    quality_delta: int = 0
     # опциональные поля для отладки/прозрачности
     cached: Optional[bool] = None
     cache: Optional[str] = None  # "hit" / "miss" для проверки A3.5

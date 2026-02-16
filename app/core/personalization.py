@@ -80,13 +80,16 @@ def apply_personalization(result: dict, profile: dict, features) -> dict:
             f"role+{role_bonus}, skills+{skill_bonus}, senior{senior_penalty}"
         )
 
-    out = {"score": score, "reason": reason, "red_flags": red_flags}
-    out["_debug_role"] = role_bonus
-    out["_debug_skills"] = skill_bonus
-    out["_debug_senior"] = senior_penalty
-    out["_debug_sum"] = delta
-    out["_debug_final_before_clamp"] = final_before_clamp
-    out["_debug_final_after_clamp"] = score
-    out["_debug_clamped"] = clamped
-    return out
+    # Обновляем существующий result вместо создания нового dict
+    result["score"] = score
+    result["reason"] = reason
+    result["red_flags"] = red_flags
+    result["_debug_role"] = role_bonus
+    result["_debug_skills"] = skill_bonus
+    result["_debug_senior"] = senior_penalty
+    result["_debug_sum"] = delta
+    result["_debug_final_before_clamp"] = final_before_clamp
+    result["_debug_final_after_clamp"] = score
+    result["_debug_clamped"] = clamped
+    return result
 

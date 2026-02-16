@@ -191,6 +191,10 @@ class Alert(Base):
         ForeignKey("tracked_vacancy_versions.id", ondelete="SET NULL"),
         nullable=True,
     )
+    score_before: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    score_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    quality_delta_before: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    quality_delta_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     vacancy: Mapped["Vacancy"] = relationship("Vacancy", lazy="joined")
     version: Mapped["TrackedVacancyVersion | None"] = relationship(

@@ -80,6 +80,12 @@ async def generate_alerts_from_updates(
         old_score = new_score - score_delta
         added_flags = list(impact.get("red_flags", {}).get("added", []) or [])
 
+        # Quality delta calculation
+        new_qd = int(analysis.get("quality_delta") or 0)
+        qd_delta = int((impact.get("quality_delta_delta") or 0))  # если появится в impact позже
+        old_qd = new_qd - qd_delta
+        added_qflags = list((impact.get("quality_flags", {}) or {}).get("added", []) or [])
+
         hard_reject = bool(analysis.get("hard_reject"))
 
         # 1) hard_reject_on_tracked
@@ -95,12 +101,37 @@ async def generate_alerts_from_updates(
                 body=analysis.get("reason", "Rejected by hard gate"),
                 dedup_key=dedup_key,
                 version_id=version_id,
+                score_before=old_score,
+                score_after=new_score,
+                quality_delta_before=old_qd,
+                quality_delta_after=new_qd,
             )
             if a:
                 created += 1
             continue
 
-        # 2) score_cross_up
+        # 2) quality_drop (если качество стало заметно хуже)
+        if (added_qflags or new_qd <= -10) and (old_qd > -10) and version_id:
+            event_type = "quality_drop"
+            dedup_key = f"{event_type}:{vid}:{version_id}"
+            a = await create_alert(
+                session,
+                vacancy_id=vid,
+                event_type=event_type,
+                severity="warn",
+                title=title,
+                body=f"Quality Δ {old_qd} → {new_qd}" + (f" (added: {', '.join(added_qflags)})" if added_qflags else ""),
+                dedup_key=dedup_key,
+                version_id=version_id,
+                score_before=old_score,
+                score_after=new_score,
+                quality_delta_before=old_qd,
+                quality_delta_after=new_qd,
+            )
+            if a:
+                created += 1
+
+        # 3) score_cross_up
         if old_score < SCORE_THRESHOLD <= new_score:
             event_type = "score_cross_up"
             dedup_key = f"{event_type}:{vid}:{version_id}"
@@ -113,11 +144,15 @@ async def generate_alerts_from_updates(
                 body=f"Score {old_score} → {new_score} (≥{SCORE_THRESHOLD})",
                 dedup_key=dedup_key,
                 version_id=version_id,
+                score_before=old_score,
+                score_after=new_score,
+                quality_delta_before=old_qd,
+                quality_delta_after=new_qd,
             )
             if a:
                 created += 1
 
-        # 3) score_cross_down
+        # 4) score_cross_down
         elif old_score >= SCORE_THRESHOLD > new_score:
             event_type = "score_cross_down"
             dedup_key = f"{event_type}:{vid}:{version_id}"
@@ -130,11 +165,15 @@ async def generate_alerts_from_updates(
                 body=f"Score {old_score} → {new_score} (below {SCORE_THRESHOLD})",
                 dedup_key=dedup_key,
                 version_id=version_id,
+                score_before=old_score,
+                score_after=new_score,
+                quality_delta_before=old_qd,
+                quality_delta_after=new_qd,
             )
             if a:
                 created += 1
 
-        # 4) new_red_flag
+        # 5) new_red_flag
         elif added_flags:
             event_type = "new_red_flag"
             dedup_key = f"{event_type}:{vid}:{version_id}"
@@ -147,6 +186,10 @@ async def generate_alerts_from_updates(
                 body=f"New flags: {', '.join(added_flags)}",
                 dedup_key=dedup_key,
                 version_id=version_id,
+                score_before=old_score,
+                score_after=new_score,
+                quality_delta_before=old_qd,
+                quality_delta_after=new_qd,
             )
             if a:
                 created += 1

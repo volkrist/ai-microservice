@@ -1,6 +1,7 @@
 import os
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,13 +13,30 @@ from app.db.models import Vacancy, UserState, TrackedVacancyVersion
 router = APIRouter()
 
 
+def _parse_since(since: str | None) -> str | None:
+    if since is None or since == "":
+        return None
+    try:
+        datetime.fromisoformat(since.replace("Z", "+00:00"))
+        return since
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="since must be ISO datetime, e.g. 2026-02-14T00:00:00 (not a number)",
+        )
+
+
 def _get_openai_model() -> str:
     """Единая точка получения модели для трекинга, совпадает с анализом."""
     return os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
 
 
 @router.get("/track/updates")
-async def track_updates(since: str | None = None, db: AsyncSession = Depends(get_db)):
+async def track_updates(
+    since: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    since = _parse_since(since)
     items = await get_track_updates_with_versions(db, since)
     await generate_alerts_from_updates(db, items)
     return {"items": items}

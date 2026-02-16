@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List
 import logging
+import re
+from typing import Any, Dict, List
 
 from app.core.features import extract_features
 from app.core.gates import apply_hard_gates
@@ -130,6 +131,116 @@ def _apply_profile_fit(score: int, text: str, profile: Dict[str, Any] | None) ->
     return score + delta
 
 
+_QUALITY_PENALTIES = {
+    "missing_salary": -4,
+    "missing_requirements": -6,
+    "missing_responsibilities": -6,
+    "too_generic": -4,
+    "contradiction_level_years": -10,
+    "no_location_or_remote": -3,
+    "suspicious_short_text": -30,
+}
+
+_GENERIC_PHRASES = [
+    "dynamic environment",
+    "fast-paced",
+    "competitive salary",
+    "great team",
+    "friendly team",
+    "young team",
+    "we offer",
+    "benefits",
+    "career growth",
+    "fast growing",
+    "rapidly growing",
+]
+
+
+def _quality_delta(flags: list[str]) -> int:
+    return int(sum(_QUALITY_PENALTIES.get(f, 0) for f in flags))
+
+
+def _compute_quality_flags(text: str) -> list[str]:
+    t = (text or "").strip()
+    tl = t.lower()
+
+    flags: list[str] = []
+
+    # salary
+    if not re.search(
+        r"\b(\$|usd|eur|€|₩|krw|won|salary|compensation|pay|rate)\b", tl
+    ) and not re.search(r"\b\d{2,}\s?(k|000)\b", tl):
+        flags.append("missing_salary")
+
+    # requirements / responsibilities: грубо, но стабильно
+    has_req = any(
+        k in tl
+        for k in [
+            "requirements",
+            "required",
+            "must have",
+            "qualifications",
+            "you have",
+        ]
+    )
+    has_resp = any(
+        k in tl
+        for k in [
+            "responsibilities",
+            "duties",
+            "you will",
+            "what you will do",
+            "role includes",
+        ]
+    )
+
+    if not has_req:
+        flags.append("missing_requirements")
+    if not has_resp:
+        flags.append("missing_responsibilities")
+
+    # too generic
+    generic_hits = sum(1 for p in _GENERIC_PHRASES if p in tl)
+    if generic_hits >= 2:
+        flags.append("too_generic")
+
+    # location / remote
+    has_remote = any(
+        k in tl
+        for k in [
+            "remote",
+            "hybrid",
+            "onsite",
+            "on-site",
+            "relocation",
+            "location",
+            "seoul",
+            "ulsan",
+        ]
+    )
+    if not has_remote:
+        flags.append("no_location_or_remote")
+
+    # contradiction: junior/entry + 3+ years / 5+ years
+    is_junior = any(
+        k in tl for k in ["junior", "entry", "entry-level", "intern"]
+    )
+    years = re.findall(r"(\d+)\s*\+?\s*(years|year|yrs|yr)", tl)
+    if is_junior and years:
+        max_years = max(int(y[0]) for y in years)
+        if max_years >= 3:
+            flags.append("contradiction_level_years")
+
+    # uniq
+    seen = set()
+    out = []
+    for f in flags:
+        if f not in seen:
+            seen.add(f)
+            out.append(f)
+    return out
+
+
 def postprocess_analysis(
     result: dict | None, text: str, profile: dict | None = None
 ) -> dict:
@@ -150,13 +261,9 @@ def postprocess_analysis(
         return {
             "score": 0,
             "reason": "Text too short for analysis",
-            "red_flags": [
-                {
-                    "label": "Suspicious short text",
-                    "code": "suspicious_short_text",
-                    "evidence": None,
-                }
-            ],
+            "red_flags": [],
+            "quality_flags": ["suspicious_short_text"],
+            "quality_delta": -30,
         }
 
     # 2) hard gates (до clamp / personalization / score-дельт)
@@ -170,6 +277,8 @@ def postprocess_analysis(
                 {"code": c, "label": c, "evidence": None} for c in hard_flags
             ],
             "hard_reject": True,
+            "quality_flags": [],
+            "quality_delta": 0,
         }
 
     if result is None:
@@ -184,13 +293,20 @@ def postprocess_analysis(
     s_after_profile = _apply_profile_fit(score, text, profile)
     # 2) caps и штрафы по red_flags
     s_after_caps = _apply_score_caps(s_after_profile, flags)
-    # 3) финальный clamp
-    final_score = max(0, min(100, s_after_caps))
+
+    # 3) quality_flags / quality_delta (до personalization)
+    q_flags = _compute_quality_flags(text)
+    q_delta = _quality_delta(q_flags)
+
+    # 4) финальный clamp
+    final_score = max(0, min(100, int(s_after_caps) + int(q_delta)))
 
     result = {
         "score": final_score,
         "reason": (result.get("reason") or "").strip() or "",
         "red_flags": flags,
+        "quality_flags": q_flags,
+        "quality_delta": q_delta,
     }
 
     removed_flags = sorted(
@@ -296,5 +412,10 @@ def postprocess_analysis(
         result["reason"] = (
             (result.get("reason") or "").strip() + " | hard_cap: " + cap_reason
         )
+
+    # Стабильный контракт: гарантируем наличие всех полей
+    result.setdefault("red_flags", [])
+    result.setdefault("quality_flags", [])
+    result.setdefault("quality_delta", 0)
 
     return result
