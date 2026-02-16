@@ -358,6 +358,31 @@ async def set_tracked(session: AsyncSession, vacancy_id: int, tracked: bool) -> 
     await session.commit()
 
 
+async def ensure_user_state(session: AsyncSession, vacancy_id: int) -> bool:
+    """Создаёт UserState для vacancy_id, если записи нет. Возвращает True если запись есть или создана."""
+    res = await session.execute(select(Vacancy).where(Vacancy.id == vacancy_id))
+    if res.scalar_one_or_none() is None:
+        return False
+    st_res = await session.execute(select(UserState).where(UserState.vacancy_id == vacancy_id))
+    if st_res.scalar_one_or_none() is None:
+        session.add(UserState(vacancy_id=vacancy_id))
+        await session.flush()
+    return True
+
+
+async def set_tracked_bulk(session: AsyncSession, vacancy_ids: list[int], tracked: bool) -> int:
+    """Выставляет tracked для всех vacancy_ids. Создаёт UserState при необходимости. Возвращает число обновлённых."""
+    for vid in vacancy_ids:
+        await ensure_user_state(session, vid)
+    r = await session.execute(
+        update(UserState)
+        .where(UserState.vacancy_id.in_(vacancy_ids))
+        .values(tracked=tracked, updated_at=datetime.utcnow())
+    )
+    await session.commit()
+    return r.rowcount or 0
+
+
 async def get_vacancy_by_id(session: AsyncSession, vacancy_id: int) -> Vacancy | None:
     res = await session.execute(select(Vacancy).where(Vacancy.id == vacancy_id))
     return res.scalar_one_or_none()
@@ -844,6 +869,7 @@ async def list_alerts(
     limit: int = 50,
     is_read: bool | None = None,
     window: str | None = None,
+    tracked_only: bool = True,
 ) -> list[dict]:
     q = (
         select(Alert)
@@ -851,6 +877,10 @@ async def list_alerts(
         .order_by(Alert.created_at.desc())
         .limit(limit)
     )
+    if tracked_only:
+        q = q.join(UserState, UserState.vacancy_id == Alert.vacancy_id).where(
+            UserState.tracked == True  # noqa: E712
+        )
     if is_read is not None:
         q = q.where(Alert.is_read == is_read)
     delta = _window_to_timedelta(window)
@@ -929,10 +959,14 @@ def _flag_codes(red_flags):
 async def analytics_summary(db: AsyncSession, window: str) -> dict:
     since = _window_to_dt(window)
 
-    # Alerts
-    alerts = (await db.execute(
-        select(Alert).where(Alert.created_at >= since).order_by(Alert.created_at.desc())
-    )).scalars().all()
+    # Alerts (только по tracked вакансиям — как в списке Alerts)
+    alerts_q = (
+        select(Alert)
+        .join(UserState, UserState.vacancy_id == Alert.vacancy_id)
+        .where(UserState.tracked == True, Alert.created_at >= since)  # noqa: E712
+        .order_by(Alert.created_at.desc())
+    )
+    alerts = (await db.execute(alerts_q)).scalars().all()
 
     by_type = Counter([a.event_type or "unknown" for a in alerts])
 
