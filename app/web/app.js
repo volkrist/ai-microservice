@@ -40,6 +40,10 @@ let uiState = {
   gateMinScore: 70,
   gateHideInsteadOfDim: true,
   gateApplyTo: "both", // "search" | "updates" | "both"
+  hideLowQuality: false,
+  // Auto-track settings (persist)
+  autoTrackTopEnabled: false,
+  autoTrackTopN: 3,
 };
 
 function loadState() {
@@ -68,7 +72,7 @@ function patchState(partial) {
 
 // Нормализация имени вкладки: приводит к логическому виду без побочных эффектов
 function normalizeView(view) {
-  const allowed = new Set(["search", "details", "analyze", "track", "alerts", "profile"]);
+  const allowed = new Set(["search", "details", "analyze", "track", "alerts", "analytics", "profile"]);
   let v = (view || "").toString();
   if (v.startsWith("tab-")) {
     v = v.slice(4);
@@ -453,6 +457,15 @@ function getTrackedForRow(v) {
   return !!trackedState[String(idNum)];
 }
 
+function isTrackedRow(v) {
+  const idNum = Number(v.id);
+  const trackedById = getTrackedForRow(v);
+  const trackedByStateId =
+    Array.isArray(uiState.trackedVacancyIds) &&
+    uiState.trackedVacancyIds.includes(idNum);
+  return !!(trackedById || trackedByStateId);
+}
+
 function updateRowTrackedState(tr, tracked) {
   if (!tr) return;
   const badgeCell = tr.querySelector(".tracked-badge-cell");
@@ -509,6 +522,15 @@ function getQualityDelta(item) {
   return Number.isFinite(n) ? n : 0;
 }
 
+function isLowQuality(v) {
+  const qDelta = getQualityDelta(v);
+  const qf = normQualityFlags(v?.quality_flags);
+  if (qDelta <= -10) return true;
+  if (qf.includes("missing_requirements")) return true;
+  if (qf.includes("missing_responsibilities")) return true;
+  return false;
+}
+
 function renderRedFlagBadges(redFlags) {
   if (!redFlags || !redFlags.length) return "";
   return redFlags.map(f => {
@@ -558,6 +580,10 @@ function switchTab(viewKey, options = {}) {
       renderAnalyzeResult(uiState.analyzeResult);
     } catch {}
     if (typeof updateAnalyzeButtonState === "function") updateAnalyzeButtonState();
+  }
+
+  if (logical === "analytics") {
+    try { refreshAnalytics(); } catch {}
   }
 }
 
@@ -850,8 +876,15 @@ function renderResults(items) {
       displayList = [...displayList].sort((a, b) => Number(isBelowGate(a)) - Number(isBelowGate(b)));
     }
   }
+  if (uiState.hideLowQuality) {
+    displayList = displayList.filter(v => !isLowQuality(v));
+  }
   const mode = uiState.viewMode || "learning";
   const minScore = Number($("minScoreInput")?.value || 60) || 60;
+  
+  // Auto-track top passed vacancies
+  autoTrackTopFromDisplay(displayList, minScore);
+  
   const passed = displayList.filter((v) => passesFilter(v, minScore));
   const rejected = displayList.filter((v) => !passesFilter(v, minScore));
   const rows = mode === "filtering" ? passed : displayList.slice();
@@ -1245,7 +1278,7 @@ function highlightUpdatesWindowButtons() {
 
 function alertWhy(a) {
   const t = String(a?.event_type || "");
-  if (t === "hard_reject") return "Жёсткий отказ по гейтам (для тебя не подходит).";
+  if (t === "hard_reject" || t === "hard_reject_on_tracked") return "Жёсткий отказ по гейтам (для тебя не подходит).";
   if (t === "score_cross") return "Скор перешёл порог — стоит проверить.";
   if (t === "new_red_flag") return "Появился новый риск/флаг в тексте вакансии.";
   if (t === "tracking_started") return "Трекинг включён, появилась baseline-версия.";
@@ -1301,14 +1334,12 @@ function renderAlertsList(items) {
     const readCls = a.is_read ? "muted" : "";
     
     // Score before/after
-    const snap = a.analysis_snapshot || null;
-    const sNow = snap && snap.score != null ? Number(snap.score) : null;
-    const sBefore = a.score_before != null ? Number(a.score_before)
-      : (a.prev_score != null ? Number(a.prev_score) : null);
+    const sBefore = a.score_before != null ? Number(a.score_before) : null;
+    const sAfter = a.score_after != null ? Number(a.score_after) : null;
 
-    const scoreLine = (sNow != null || sBefore != null)
+    const scoreLine = (sBefore != null || sAfter != null)
       ? `<div class="muted" style="margin-top:6px;">
-          Score: ${sBefore != null ? escapeHtml(String(sBefore)) : "—"} → ${sNow != null ? escapeHtml(String(sNow)) : "—"}
+          Score: ${sBefore != null ? escapeHtml(String(sBefore)) : "—"} → ${sAfter != null ? escapeHtml(String(sAfter)) : "—"}
         </div>`
       : "";
     
@@ -1372,6 +1403,91 @@ async function refreshAlerts() {
     showError("alertsError", e.message || String(e));
   } finally {
     setButtonLoading(btn, false);
+  }
+}
+
+async function fetchAnalyticsSummary(windowKey) {
+  const w = windowKey || "7d";
+  const res = await fetch(`${API_V1}/analytics/summary?window=${encodeURIComponent(w)}`);
+  if (!res.ok) throw new Error(`analytics failed: ${res.status}`);
+  return await res.json();
+}
+
+function fmtPct(x) {
+  if (x == null || !Number.isFinite(Number(x))) return "—";
+  return `${Math.round(Number(x) * 100)}%`;
+}
+
+function fmtNum(x) {
+  if (x == null || x === "") return "—";
+  const n = Number(x);
+  return Number.isFinite(n) ? String(n) : "—";
+}
+
+function renderAnalyticsSummary(data) {
+  const cardsEl = $("analyticsCards");
+  const byTypeEl = $("analyticsAlertsByType");
+  const topRedEl = $("analyticsTopRed");
+  const topQEl = $("analyticsTopQuality");
+  const errEl = $("analyticsError");
+
+  if (errEl) {
+    errEl.textContent = "";
+    errEl.style.display = "none";
+  }
+
+  if (!data) {
+    if (cardsEl) cardsEl.innerHTML = "";
+    if (byTypeEl) byTypeEl.textContent = "";
+    if (topRedEl) topRedEl.textContent = "";
+    if (topQEl) topQEl.textContent = "";
+    return;
+  }
+
+  const alertsTotal = fmtNum(data.alerts_total);
+  const changedVersions = fmtNum(data.changed_versions);
+  const avgScore = data.avg_score == null ? "—" : String(data.avg_score);
+  const hardRejectRate = fmtPct(data.hard_reject_rate);
+
+  if (cardsEl) {
+    cardsEl.innerHTML = `
+      <div class="card"><div class="muted">Alerts</div><div class="big">${alertsTotal}</div></div>
+      <div class="card"><div class="muted">Changed versions</div><div class="big">${changedVersions}</div></div>
+      <div class="card"><div class="muted">Avg score</div><div class="big">${escapeHtml(avgScore)}</div></div>
+      <div class="card"><div class="muted">Hard reject</div><div class="big">${hardRejectRate}</div></div>
+    `;
+  }
+
+  const byType = data.alerts_by_type || {};
+  const byTypeLine = Object.entries(byType)
+    .sort((a,b) => (b[1]||0) - (a[1]||0))
+    .map(([k,v]) => `${k}: ${v}`)
+    .join(" · ");
+  if (byTypeEl) byTypeEl.textContent = byTypeLine || "—";
+
+  const topRed = Array.isArray(data.top_red_flags) ? data.top_red_flags : [];
+  const topRedLine = topRed.slice(0, 10).map(([k,n]) => `${k} (${n})`).join(", ");
+  if (topRedEl) topRedEl.textContent = topRedLine || "—";
+
+  const topQ = Array.isArray(data.top_quality_flags) ? data.top_quality_flags : [];
+  const topQLine = topQ.slice(0, 10).map(([k,n]) => `${k} (${n})`).join(", ");
+  if (topQEl) topQEl.textContent = topQLine || "—";
+}
+
+async function refreshAnalytics() {
+  const sel = $("analyticsWindow");
+  const errEl = $("analyticsError");
+  const w = sel ? sel.value : "7d";
+  try {
+    const data = await fetchAnalyticsSummary(w);
+    renderAnalyticsSummary(data);
+  } catch (e) {
+    renderAnalyticsSummary(null);
+    if (errEl) {
+      errEl.textContent = "Failed to load analytics";
+      errEl.style.display = "block";
+    }
+    console.warn(e);
   }
 }
 
@@ -1651,6 +1767,32 @@ async function toggleTrackById(id, tracked, source = "search") {
     if (inDetails) showError("detailError", err.message || String(err));
     else showError("searchError", err.message || String(err));
     console.error("toggleTrackById FAILED", err);
+  }
+}
+
+async function autoTrackTopFromDisplay(displayList, minScore) {
+  if (!uiState.autoTrackTopEnabled) return;
+
+  const N = Math.max(1, Number(uiState.autoTrackTopN || 3));
+  const candidates = (displayList || [])
+    .filter(v => passesFilter(v, minScore))          // уже твоя логика "Passed"
+    .filter(v => !isTrackedRow(v))
+    .sort((a,b) => Number(b.score || 0) - Number(a.score || 0))
+    .slice(0, N);
+
+  for (const v of candidates) {
+    try {
+      // Используем функцию toggleTrackById
+      await toggleTrackById(Number(v.id), true, "search");
+    } catch (e) {
+      console.warn("autoTrack failed", v?.id, e);
+    }
+  }
+
+  // обновить tracked ids и перерисовать (как ты обычно делаешь после toggle)
+  // toggleTrackById уже обновляет состояние, но можно перерисовать таблицу
+  if (typeof renderResults === "function" && Array.isArray(searchResults)) {
+    renderResults(searchResults);
   }
 }
 
@@ -2434,6 +2576,9 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("gateMinScore")) $("gateMinScore").value = String(uiState.gateMinScore ?? 70);
   if ($("gateHideInsteadOfDim")) $("gateHideInsteadOfDim").checked = !!uiState.gateHideInsteadOfDim;
   if ($("gateApplyTo")) $("gateApplyTo").value = uiState.gateApplyTo || "both";
+  if ($("hideLowQualityChk")) $("hideLowQualityChk").checked = !!uiState.hideLowQuality;
+  if ($("autoTrackTopEnabledChk")) $("autoTrackTopEnabledChk").checked = !!uiState.autoTrackTopEnabled;
+  if ($("autoTrackTopN")) $("autoTrackTopN").value = String(uiState.autoTrackTopN ?? 3);
 
   // Restore Analyze state (после инициализации вкладки). Textarea всегда отражает uiState.analyzeText
   try {
@@ -2654,6 +2799,28 @@ document.addEventListener("DOMContentLoaded", () => {
   $("gateMinScore")?.addEventListener("input", applyGateFromControls);
   $("gateHideInsteadOfDim")?.addEventListener("change", applyGateFromControls);
   $("gateApplyTo")?.addEventListener("change", applyGateFromControls);
+  
+  const hq = $("hideLowQualityChk");
+  if (hq) {
+    hq.addEventListener("change", () => {
+      patchState({ hideLowQuality: hq.checked });
+      renderResults(uiState.lastSearchResults || []);
+    });
+  }
+  
+  const autoTrackChk = $("autoTrackTopEnabledChk");
+  const autoTrackN = $("autoTrackTopN");
+  if (autoTrackChk) {
+    autoTrackChk.addEventListener("change", () => {
+      patchState({ autoTrackTopEnabled: autoTrackChk.checked });
+    });
+  }
+  if (autoTrackN) {
+    autoTrackN.addEventListener("change", () => {
+      const n = Math.max(1, Math.min(10, Number(autoTrackN.value) || 3));
+      patchState({ autoTrackTopN: n });
+    });
+  }
 
   const analyzeFirstNBtn = $("analyzeFirstNBtn");
   if (analyzeFirstNBtn) {
@@ -2689,6 +2856,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if ($("refreshUpdatesBtn")) $("refreshUpdatesBtn").addEventListener("click", refreshUpdates);
   if ($("refreshAlertsBtn")) $("refreshAlertsBtn").addEventListener("click", refreshAlerts);
+  
+  const aSel = $("analyticsWindow");
+  if (aSel) {
+    aSel.addEventListener("change", () => refreshAnalytics());
+  }
+
+  const aBtn = $("analyticsRefreshBtn");
+  if (aBtn) {
+    aBtn.addEventListener("click", () => refreshAnalytics());
+  }
   const readAllBtn = $("alertsReadAllBtn");
   if (readAllBtn) {
     readAllBtn.addEventListener("click", async () => {

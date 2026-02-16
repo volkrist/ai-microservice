@@ -18,6 +18,7 @@
       <button class="tab tab-btn" data-tab="tab-analyze">Analyze</button>
       <button class="tab tab-btn" data-tab="tab-track">Updates</button>
       <button class="tab tab-btn" data-tab="tab-alerts">Alerts</button>
+      <button class="tab tab-btn" data-tab="tab-analytics">Analytics</button>
       <button class="tab tab-btn" data-tab="tab-profile">Profile</button>
     </nav>
   </header>
@@ -65,6 +66,18 @@
           <option value="search">Search only</option>
           <option value="updates">Updates only</option>
         </select>
+        <label style="display:flex;gap:6px;align-items:center;">
+          <input id="hideLowQualityChk" type="checkbox" />
+          Hide low quality
+        </label>
+        <label style="display:flex;gap:6px;align-items:center;">
+          <input id="autoTrackTopEnabledChk" type="checkbox" />
+          Auto-track top
+        </label>
+        <label style="display:flex;gap:6px;align-items:center;">
+          N
+          <input id="autoTrackTopN" type="number" min="1" max="10" style="width:50px;" value="3" />
+        </label>
       </div>
       <div class="row form-row analyze-first-row">
         <label for="analyzeFirstN">Analyze first</label>
@@ -181,6 +194,48 @@
       </div>
       <div id="alertsError" class="error-block" style="display:none;"></div>
       <div id="alertsList" class="updates-list" style="margin-top:8px;"></div>
+    </section>
+
+    <!-- ANALYTICS -->
+    <section id="tab-analytics" class="tab-section hidden">
+      <div class="panel">
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <div><strong>Analytics</strong></div>
+
+          <label class="muted" style="display:flex; gap:6px; align-items:center;">
+            Window
+            <select id="analyticsWindow" class="input" style="width:80px;">
+              <option value="24h">24h</option>
+              <option value="3d">3d</option>
+              <option value="7d" selected>7d</option>
+              <option value="30d">30d</option>
+            </select>
+          </label>
+
+          <button id="analyticsRefreshBtn" class="btn btn-sm secondary">Refresh</button>
+        </div>
+
+        <div id="analyticsCards" class="analytics-cards" style="margin-top:12px;"></div>
+
+        <div style="margin-top:12px; display:grid; gap:12px;">
+          <div class="card">
+            <div class="detail-field"><strong>Alerts by type</strong></div>
+            <div id="analyticsAlertsByType" class="muted"></div>
+          </div>
+
+          <div class="card">
+            <div class="detail-field"><strong>Top red flags</strong></div>
+            <div id="analyticsTopRed" class="muted"></div>
+          </div>
+
+          <div class="card">
+            <div class="detail-field"><strong>Top quality flags</strong></div>
+            <div id="analyticsTopQuality" class="muted"></div>
+          </div>
+        </div>
+
+        <div id="analyticsError" class="error-block" style="margin-top:10px; display:none;"></div>
+      </div>
     </section>
 
     <!-- PROFILE -->

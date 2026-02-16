@@ -1457,6 +1457,25 @@ h2 {
 .modal-backdrop.show { display: flex; }
 .modal {
   width: min(1000px, 98vw);
+}
+
+.analytics-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(120px, 1fr));
+  gap: 12px;
+}
+
+.big {
+  font-size: 22px;
+  font-weight: 700;
+  margin-top: 4px;
+}
+
+@media (max-width: 900px) {
+  .analytics-cards {
+    grid-template-columns: repeat(2, minmax(120px, 1fr));
+  }
+}
   max-height: 88vh;
   overflow: auto;
   border: 1px solid rgba(255,255,255,0.10);
