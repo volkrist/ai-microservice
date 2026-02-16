@@ -4,6 +4,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 from difflib import unified_diff
+from collections import Counter
 from sqlalchemy import select, update, or_, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -121,7 +122,7 @@ VACANCY_ATTRS = {
 }
 
 
-ANALYZER_VERSION = "v2_personal"  # bump при изменении LLM промпта/normalize/postprocess
+ANALYZER_VERSION = "v3_quality"  # bump при изменении LLM промпта/normalize/postprocess
 
 
 def analysis_cache_key_raw(text: str, model: str, analyzer_version: str | None = None) -> str:
@@ -789,6 +790,10 @@ async def create_alert(
     body: str = "",
     dedup_key: str,
     version_id: int | None = None,
+    score_before: int | None = None,
+    score_after: int | None = None,
+    quality_delta_before: int | None = None,
+    quality_delta_after: int | None = None,
 ) -> Alert | None:
     """Создаёт алерт, если dedup_key ещё не существует."""
     q = select(Alert).where(Alert.dedup_key == dedup_key)
@@ -803,6 +808,10 @@ async def create_alert(
         body=body,
         dedup_key=dedup_key,
         version_id=version_id,
+        score_before=score_before,
+        score_after=score_after,
+        quality_delta_before=quality_delta_before,
+        quality_delta_after=quality_delta_after,
     )
     try:
         session.add(a)
@@ -863,6 +872,10 @@ async def list_alerts(
             "is_read": a.is_read,
             "version_id": a.version_id,
             "vacancy_title": a.vacancy.title if a.vacancy else None,
+            "score_before": a.score_before,
+            "score_after": a.score_after,
+            "quality_delta_before": a.quality_delta_before,
+            "quality_delta_after": a.quality_delta_after,
         })
     return out
 
@@ -885,3 +898,102 @@ async def mark_all_alerts_read(session: AsyncSession) -> int:
     )
     await session.commit()
     return int(res.rowcount or 0)
+
+
+# --- Analytics ---
+
+def _window_to_dt(window: str) -> datetime:
+    now = datetime.now(timezone.utc)
+    if window == "24h":
+        return now - timedelta(hours=24)
+    if window == "3d":
+        return now - timedelta(days=3)
+    if window == "7d":
+        return now - timedelta(days=7)
+    if window == "30d":
+        return now - timedelta(days=30)
+    return now - timedelta(days=7)
+
+def _flag_codes(red_flags):
+    out = []
+    if isinstance(red_flags, list):
+        for f in red_flags:
+            if isinstance(f, str):
+                out.append(f)
+            elif isinstance(f, dict):
+                c = f.get("code") or f.get("label")
+                if c:
+                    out.append(str(c))
+    return out
+
+async def analytics_summary(db: AsyncSession, window: str) -> dict:
+    since = _window_to_dt(window)
+
+    # Alerts
+    alerts = (await db.execute(
+        select(Alert).where(Alert.created_at >= since).order_by(Alert.created_at.desc())
+    )).scalars().all()
+
+    by_type = Counter([a.event_type or "unknown" for a in alerts])
+
+    # Versions (snapshots)
+    versions = (await db.execute(
+        select(TrackedVacancyVersion).where(TrackedVacancyVersion.created_at >= since)
+    )).scalars().all()
+
+    scores = []
+    hard_reject_n = 0
+    rf_counter = Counter()
+    qf_counter = Counter()
+
+    changed_n = 0
+    for v in versions:
+        # Версия считается changed, если у неё есть impact или diff_stats
+        if getattr(v, "impact", None) is not None or getattr(v, "diff_stats", None) is not None:
+            changed_n += 1
+
+        snap = getattr(v, "analysis_snapshot", None)
+        if not snap:
+            continue
+        if isinstance(snap, str):
+            try:
+                snap = json.loads(snap)
+            except:
+                snap = None
+        if not isinstance(snap, dict):
+            continue
+
+        sc = snap.get("score")
+        if sc is not None:
+            try:
+                scores.append(int(sc))
+            except:
+                pass
+
+        if snap.get("hard_reject"):
+            hard_reject_n += 1
+
+        for c in _flag_codes(snap.get("red_flags")):
+            rf_counter[c] += 1
+
+        qf = snap.get("quality_flags") or []
+        if isinstance(qf, list):
+            for c in qf:
+                if c:
+                    qf_counter[str(c)] += 1
+
+    avg_score = round(sum(scores) / len(scores), 2) if scores else None
+    hard_reject_rate = round(hard_reject_n / len(scores), 3) if scores else None
+
+    return {
+        "window": window,
+        "since": since.isoformat(),
+        "alerts_total": len(alerts),
+        "alerts_by_type": dict(by_type),
+        "versions_total": len(versions),
+        "changed_versions": changed_n,
+        "avg_score": avg_score,
+        "hard_reject_rate": hard_reject_rate,
+        "top_red_flags": rf_counter.most_common(10),
+        "top_quality_flags": qf_counter.most_common(10),
+    }
