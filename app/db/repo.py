@@ -350,6 +350,10 @@ async def search_vacancies_local(
 
 
 async def set_tracked(session: AsyncSession, vacancy_id: int, tracked: bool) -> None:
+    ok = await ensure_user_state(session, vacancy_id)
+    if not ok:
+        return  # vacancy не существует
+
     await session.execute(
         update(UserState)
         .where(UserState.vacancy_id == vacancy_id)
@@ -1018,6 +1022,58 @@ async def analytics_summary(db: AsyncSession, window: str) -> dict:
 
     avg_score = round(sum(scores) / len(scores), 2) if scores else None
     hard_reject_rate = round(hard_reject_n / len(scores), 3) if scores else None
+
+    # Fallback по JobAnalysis: та же таблица tracked (UserState), последний анализ на вакансию за окно или вообще последний
+    if not scores:
+        # 1) id отслеживаемых вакансий из той же таблицы, что обновляет set_tracked (UserState)
+        tracked_res = await db.execute(
+            select(UserState.vacancy_id).where(UserState.tracked == True)  # noqa: E712
+        )
+        tracked_ids = [r[0] for r in tracked_res.all()]
+        if not tracked_ids:
+            pass
+        else:
+            # 2) анализы за окно по этим вакансиям
+            ja_q = (
+                select(JobAnalysis)
+                .where(
+                    JobAnalysis.job_id.in_(tracked_ids),
+                    JobAnalysis.analyzed_at >= since,
+                )
+                .order_by(JobAnalysis.analyzed_at.desc())
+            )
+            ja_rows = (await db.execute(ja_q)).scalars().all()
+            # 3) последний анализ на вакансию (job_id уникален, но на всякий случай оставляем первый по desc)
+            latest = {}
+            for a in ja_rows:
+                if a.job_id not in latest:
+                    latest[a.job_id] = a
+            # если за окно нет — берём последний по каждой вакансии без фильтра по дате
+            if not latest:
+                ja_q_all = (
+                    select(JobAnalysis)
+                    .where(JobAnalysis.job_id.in_(tracked_ids))
+                    .order_by(JobAnalysis.analyzed_at.desc())
+                )
+                all_rows = (await db.execute(ja_q_all)).scalars().all()
+                for a in all_rows:
+                    if a.job_id not in latest:
+                        latest[a.job_id] = a
+            job_scores = []
+            job_hard_reject_n = 0
+            for a in latest.values():
+                sc = getattr(a, "score", None)
+                if sc is not None:
+                    try:
+                        job_scores.append(int(sc))
+                    except (TypeError, ValueError):
+                        pass
+                reason = (getattr(a, "reason", None) or "") or ""
+                if sc is not None and (sc < 60 or "hard gate" in reason.lower() or "rejected by hard gate" in reason.lower()):
+                    job_hard_reject_n += 1
+            if job_scores:
+                avg_score = round(sum(job_scores) / len(job_scores), 1)
+                hard_reject_rate = round(job_hard_reject_n / len(job_scores), 3)
 
     return {
         "window": window,
